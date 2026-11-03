@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.5 (2026-11-03)
+
+- Health returns every problem it found instead of the first 25, so a host can
+  show some and say how many more there are.
+- A full-page screenshot of a page taller than 6,000 px says how tall the page
+  is and how much the picture shows, instead of clipping it silently.
+
 ## 0.2.4 (2026-10-31)
 
 - Terminal commands get `edit <file>`, which replaces exact text from

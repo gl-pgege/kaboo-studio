@@ -216,7 +216,7 @@ export class StudioGraph {
         return {
           ok: problems.length === 0,
           draft: draft.tree,
-          problems: problems.slice(0, 25),
+          problems,
           errors: render.errors,
           faults: render.faults,
           diagnostics: known

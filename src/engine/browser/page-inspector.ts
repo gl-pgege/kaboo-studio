@@ -9,6 +9,7 @@ export interface Shot {
 }
 
 const THROTTLE = process.env.REVIEW_THROTTLE ? process.env.REVIEW_THROTTLE === 'true' : process.env.NODE_ENV === 'production';
+export const MAX_SHOT_HEIGHT = 6000;
 const DEVICE_FOR: Record<AuditDevice, 'phone' | 'desktop'> = { mobile: 'phone', desktop: 'desktop' };
 
 @Injectable()
@@ -18,7 +19,7 @@ export class PageInspector {
   async screenshot(page: Page, target: Locator | null, full = false): Promise<Buffer> {
     if (target) return target.screenshot({ type: 'jpeg', quality: 70, timeout: 5000 });
     if (!full) return page.screenshot({ type: 'jpeg', quality: 70 });
-    const height = Math.min(await page.evaluate(() => document.documentElement.scrollHeight), 6000);
+    const height = Math.min(await page.evaluate(() => document.documentElement.scrollHeight), MAX_SHOT_HEIGHT);
     const width = await page.evaluate(() => innerWidth);
     return page.screenshot({ type: 'jpeg', quality: 65, fullPage: true, clip: { x: 0, y: 0, width, height } });
   }

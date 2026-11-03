@@ -6,7 +6,7 @@ import { withoutTokens } from '../terminal/output';
 import { VersionStore } from '../versions/version-store.service';
 import { BrowserSessions } from './browser-sessions.service';
 import { type AuditDevice, loadForAudit, type PageAudit, prepare } from './page-audit';
-import { PageInspector } from './page-inspector';
+import { MAX_SHOT_HEIGHT, PageInspector } from './page-inspector';
 import { captureOutline, formatOutline } from './page-outline';
 
 export type PreviewDevice = 'phone' | 'desktop';
@@ -30,7 +30,15 @@ export class PreviewViews {
       const page = await prepare(context, AUDIT_DEVICE[device], false);
       const { unsettled } = await loadForAudit(page, new URL(url));
       const { jpeg, stable } = await this.inspector.stableScreenshot(page, fullPage);
-      return { jpeg, notes: [...unsettled, ...(stable ? [] : ['The page kept changing, so the picture may catch it mid-change.'])] };
+      const total = fullPage ? await page.evaluate(() => document.documentElement.scrollHeight) : 0;
+      return {
+        jpeg,
+        notes: [
+          ...unsettled,
+          ...(stable ? [] : ['The page kept changing, so the picture may catch it mid-change.']),
+          ...(total > MAX_SHOT_HEIGHT ? [`The page is ${total} px tall; the screenshot shows the top ${MAX_SHOT_HEIGHT} px.`] : []),
+        ],
+      };
     });
     return imageOf(jpeg, notes.map(withoutTokens));
   }
