@@ -104,17 +104,27 @@ A terminal command runs in bash with two additions:
 
 ## Checks
 
-By default each change is checked as it lands: the type check, lint on the
-changed files and the preview's render come back with it. With
-`STUDIO_DIAGNOSE_ON_CHANGE=false` a change only compiles the files it touched
-(a syntax error still comes back at once), updates the preview without waiting
-for it to render, and says it was not checked. `studioDesignHealth` then checks
-the latest draft once: it compiles every module, reads the type watcher's pass
-after the last change (or runs `tsc` when routes or packages changed), lints
-every app file, renders the home page, and keeps the result for that draft.
+By default each change is checked as it lands: the type check and lint on the
+changed files come back with it. A change updates the preview without waiting
+for it to render, except a person's own save, which waits for their open
+preview. With `STUDIO_DIAGNOSE_ON_CHANGE=false` a change only compiles the
+files it touched (a syntax error still comes back at once) and says it was not
+checked; `studioDesignHealth` then compiles every module, reads the type
+watcher's pass after the last change (or runs `tsc` when routes or packages
+changed) and lints every app file once, for that draft.
+
+`studioDesignHealth` answers with those errors first and draws nothing while
+there are any. Otherwise it draws the home page once, at desktop width, in a
+fresh browser: it records what the page threw and the host's `CheckPack`
+results, and takes a picture of the whole page. An assistant's change that
+compiles, type-checks and lints cleanly starts that drawing in the background,
+so health is usually answered at once; a newer change replaces a drawing still
+running, each design keeps one, and a drawing answers one health call. Health never waits on the page's data: a
+query that failed is named, and a query still running is named with how long
+it has run while the drawing finishes in the background.
 
 A version check builds the version for production and visits every page the
-build prerendered, up to eight. On each page it records:
+build prerendered, up to eight. Deployments run it. On each page it records:
 - whether it loads, and any errors thrown or logged;
 - axe's WCAG violations;
 - the host's `CheckPack` results.

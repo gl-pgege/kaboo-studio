@@ -104,25 +104,6 @@ export class BrowserCommands implements OnModuleDestroy {
         const outline = (await this.lastOutline(agent.session.id))!;
         return { ...answer, text: `${answer.text}\n\n${this.formatOutline(outline, agent.device)}` };
       }
-      case 'screenshot': {
-        const ref = args.find(arg => /^e\d+$/.test(arg));
-        const path = args.find(arg => arg.startsWith('/'));
-        if (path) {
-          await driver.open(path);
-          await this.resetSteps(agent.session.id, { do: 'open', path });
-        }
-        await driver.settle();
-        const fresh = path ? await driver.outline() : current;
-        await this.saveOutline(agent.session.id, fresh);
-        const target = ref ? (path ? driver.resolve(fresh, ref) : resolve(ref)).locator : null;
-        const image = await this.inspector.screenshot(agent.page, target, has(args, '--full'));
-        const { errors, failed } = await driver.drain();
-        const lines = [`Screenshot of ${ref ?? driver.path()} on a ${agent.device}`];
-        if (errors.length) lines.push(`Console errors:\n${errors.map(error => `  ${error}`).join('\n')}`);
-        if (failed.length) lines.push(`Failed requests:\n${failed.map(request => `  ${request}`).join('\n')}`);
-        if (!ref) lines.push('', this.formatOutline(fresh, agent.device));
-        return { text: lines.join('\n'), images: [image], result: null };
-      }
       case 'inspect': {
         const { node, locator } = resolve(args[0] ?? '');
         const details = await this.inspector.inspect(locator);

@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.2.6 (2026-11-04)
+
+- Health draws the home page once, at desktop width, after the compile, type
+  and lint errors, which come first and stop it drawing. On that one page it
+  records what the page threw, runs the host's `CheckPack` and takes a picture
+  of the whole page: `outcomes` and `image` are new on `StudioDesignHealth`.
+  Before, it drew the page at phone width, and the host ran its checks and took
+  its picture in two more page loads.
+- An assistant's change that is free of those errors starts the drawing in the
+  background, so health is usually answered at once. A newer change replaces a
+  drawing still running, and a drawing answers one health call: the next draws
+  the page again, so data that changed outside the design shows.
+- Health never waits on the page's data. A query that failed is named, and a
+  query still running is named in `loading` with how long it has run, while
+  the drawing finishes in the background for the next ask.
+- A version is no longer checked for production when it is made, and
+  `STUDIO_AUTO_CHECKS` is gone: deployments still run the check.
+- A change no longer waits up to 5 s for an open preview to render it, except a
+  person's own save.
+- Pages settle without the fixed 100 ms pause and second wait.
+- `studio screenshot` is gone: health's picture replaces it. The page hints
+  point at `studio open` instead.
+
 ## 0.2.5 (2026-11-03)
 
 - Health returns every problem it found instead of the first 25, so a host can

@@ -27,7 +27,7 @@ export interface CommandAnswer {
 
 export class UsageError extends Error {}
 
-const BROWSER = new Set(['screenshot', 'inspect', 'audit', 'compare', 'check', 'open', 'click', 'fill', 'select', 'press', 'hover', 'swipe', 'scroll', 'scroll-to', 'back', 'wait', 'eval', 'flow']);
+const BROWSER = new Set(['inspect', 'audit', 'compare', 'check', 'open', 'click', 'fill', 'select', 'press', 'hover', 'swipe', 'scroll', 'scroll-to', 'back', 'wait', 'eval', 'flow']);
 
 const HELP = `Studio commands (they run in the studio, not the workspace):
   studio status                     the design, its versions, the kit and anything flagged for you
@@ -39,7 +39,7 @@ const HELP = `Studio commands (they run in the studio, not the workspace):
   studio variation new|use|drop <name>, studio variation list
                                     scratch copies of the design to try directions side by side
   studio bg <command>               run a long command in the background; studio bg-status <id> to follow it
-  studio screenshot, inspect, open, click, fill, select, press, hover, swipe, scroll, scroll-to, back, wait, eval, flow, audit, compare, check
+  studio open, inspect, click, fill, select, press, hover, swipe, scroll, scroll-to, back, wait, eval, flow, audit, compare, check
                                     look at and use the preview like a shopper`;
 
 function flagValue(args: string[], name: string): string | undefined {

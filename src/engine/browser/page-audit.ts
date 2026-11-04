@@ -86,14 +86,10 @@ export async function settle(page: Page): Promise<string[]> {
     Boolean(document.querySelector('#studio-root')?.childElementCount) &&
     (window as unknown as { __studio?: { pending: number } }).__studio?.pending === 0 &&
     !document.querySelector('[aria-busy="true"]');
-  const settled = await page
-    .waitForFunction(ready, null, { timeout: READY_MS, polling: 100 })
-    .then(() => sleep(100))
-    .then(() => page.waitForFunction(ready, null, { timeout: READY_MS, polling: 100 }))
-    .then(
-      () => true,
-      () => false,
-    );
+  const settled = await page.waitForFunction(ready, null, { timeout: READY_MS, polling: 100 }).then(
+    () => true,
+    () => false,
+  );
   if (settled) {
     await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(null)))));
     return [];

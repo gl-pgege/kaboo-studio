@@ -87,10 +87,10 @@ export class PageDriver {
       let node = outline.nodes.find(candidate => candidate.ref === spec);
       if (seen && (!node || node.role !== seen.role || node.name !== seen.name)) {
         const moved = outline.nodes.filter(candidate => candidate.role === seen.role && candidate.name === seen.name);
-        if (moved.length !== 1) throw new DriverError(`${spec} (${describe(seen)}) isn't on the page any more, or the page changed around it. Take a fresh look with studio screenshot.`);
+        if (moved.length !== 1) throw new DriverError(`${spec} (${describe(seen)}) isn't on the page any more, or the page changed around it. Take a fresh look with studio open.`);
         node = moved[0];
       }
-      if (!node) throw new DriverError(`There is no ${spec} on the page now. Take a fresh look with studio screenshot.`);
+      if (!node) throw new DriverError(`There is no ${spec} on the page now. Take a fresh look with studio open.`);
       return { node, locator: this.page.locator(`aria-ref=${node.ref}`) };
     }
     const wanted = spec.trim().toLowerCase();
@@ -100,7 +100,7 @@ export class PageDriver {
     if (!matches.length) matches = pool.filter(node => node.name.toLowerCase().includes(wanted));
     if (!matches.length) {
       const near = outline.nodes.filter(keep).filter(node => node.name.toLowerCase().includes(wanted.split(/\s+/)[0] ?? wanted)).slice(0, 5);
-      throw new DriverError(`Nothing on the page is called "${spec}"${options.within ? ` inside "${options.within}"` : ''}.${near.length ? ` Close matches:\n${near.map(node => `  ${node.ref} ${describe(node)}${node.source ? `  ${node.source}` : ''}`).join('\n')}` : ' Take a fresh look with studio screenshot.'}`);
+      throw new DriverError(`Nothing on the page is called "${spec}"${options.within ? ` inside "${options.within}"` : ''}.${near.length ? ` Close matches:\n${near.map(node => `  ${node.ref} ${describe(node)}${node.source ? `  ${node.source}` : ''}`).join('\n')}` : ' Take a fresh look with studio open.'}`);
     }
     if (matches.length > 1) {
       const listed = matches.slice(0, 12).map(node => `  ${node.ref} ${describe(node)}${node.context.length ? ` in "${node.context[node.context.length - 1]}"` : ''}${node.source ? `  ${node.source}` : ''}`);

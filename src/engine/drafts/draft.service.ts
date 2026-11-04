@@ -3,9 +3,8 @@ import { Injectable, Logger } from '@nestjs/common';
 import type { Design, Draft } from '../../generated/prisma/client';
 import { randomBytes } from 'node:crypto';
 import { EventSink } from '../ports';
-import { VersionChecks } from '../checks/version-checks.service';
+import { PreviewViews } from '../browser/preview-views';
 import { metrics } from '../scaling/metrics';
-import { config } from '../config';
 import { DesignService } from '../designs/design.service';
 import { PreviewService } from '../preview/preview.service';
 import { treeId, type TreeFiles } from '../versions/tree';
@@ -82,7 +81,7 @@ export class DraftService {
     private readonly workspaces: WorkspaceService,
     private readonly writers: WritersService,
     private readonly preview: PreviewService,
-    private readonly checks: VersionChecks,
+    private readonly views: PreviewViews,
     private readonly events: EventSink,
   ) {}
 
@@ -131,7 +130,8 @@ export class DraftService {
     }
     const tree = treeId(next);
     await this.versions.advance(draft.id, draft.tree, tree);
-    if (diagnose && tree !== draft.tree) await this.versions.recordProblems(draft.id, problemsAfter(draft, tree, sync) as never);
+    const problems = diagnose && tree !== draft.tree ? problemsAfter(draft, tree, sync) : null;
+    if (problems) await this.versions.recordProblems(draft.id, problems as never);
     await this.workspaces.touch(session);
     if (tree !== draft.tree) {
       await this.designs.touch(design.id);
@@ -144,12 +144,14 @@ export class DraftService {
     const preview =
       tree !== draft.tree
         ? await this.preview
-            .publish(design, tree, sync, session, () => this.run(session, { promote: tree, compileAll: true }), { wait: diagnose })
+            .publish(design, tree, sync, session, () => this.run(session, { promote: tree, compileAll: true }), { wait: diagnose && actor.kind === 'person' })
             .catch(error => {
               this.logger.warn(`Publishing the preview of ${design.id} failed: ${String(error)}`);
               return null;
             })
         : null;
+    const clean = problems ? !problems.compile.length && !problems.types.length && !problems.lint.length : !sync.compileErrors.length;
+    if (preview && preview.status !== 'compile-errors' && clean && actor.kind === 'assistant') this.views.prepareHealth(store, design.id, tree);
     return {
       design,
       draft: saved,
@@ -294,7 +296,6 @@ export class DraftService {
   async commit(designId: string, store: string, actor: Actor, message: string) {
     const { design, draft } = await this.designs.get(designId, store);
     const version = await this.versions.commit(draft.id, actor, message);
-    if (version && actor.kind !== 'platform' && config.autoChecks) this.checks.schedule(design, draft, version.tree);
     if (version && actor.kind !== 'person') {
       void this.events
         .version({ store, design: { id: design.id, name: design.name }, version: { number: version.number, message: version.message }, actor })

@@ -16,7 +16,7 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { GraphQLError, type GraphQLSchema, GraphQLScalarType, graphql } from 'graphql';
 import { z } from 'zod';
 import { BrowserSessions } from '../browser/browser-sessions.service';
-import { PreviewViews } from '../browser/preview-views';
+import { type HealthAnswer, PreviewViews } from '../browser/preview-views';
 import { VersionChecks } from '../checks/version-checks.service';
 import { config } from '../config';
 import { DeploymentService } from '../deployments/deployment.service';
@@ -197,33 +197,46 @@ export class StudioGraph {
       },
       studioDesignHealth: async (_: unknown, args: Args, ctx: GraphContext) => {
         const store = storeOf(ctx);
+        const id = designId(args.design);
         const { draft } = await this.design(ctx, args.design);
         const recorded = draft.problems as unknown as DraftProblems | null;
-        const [known, render, checked] = await Promise.all([
-          recorded?.tree === draft.tree ? recorded : config.diagnoseOnChange ? null : this.drafts.diagnose(designId(args.design), store),
-          metrics.time('health-render', () => this.views.health(store, designId(args.design))),
+        const known = recorded?.tree === draft.tree ? recorded : config.diagnoseOnChange ? null : await this.drafts.diagnose(id, store);
+        const at = (item: Diagnostic) => `${item.file}${item.line ? `:${item.line}` : ''}`;
+        const compile = (known?.compile ?? []).map(item => `Compile error in ${at(item)}: ${item.message}`);
+        const types = (known?.types ?? []).map(item => `Type error in ${at(item)}: ${item.message}`);
+        const lint = (known?.lint ?? []).map(item => `Lint error${item.rule ? ` (${item.rule})` : ''} in ${at(item)}: ${item.message}`);
+        const unchecked: HealthAnswer = { render: null, loading: [], failed: [] };
+        const [answer, checked] = await Promise.all([
+          compile.length || types.length || lint.length
+            ? unchecked
+            : this.drafts.refreshPreview(id, store).then(() => metrics.time('health-render', () => this.views.health(store, id, draft.tree))),
           this.checks.result(store, draft.tree),
         ]);
-        const at = (item: Diagnostic) => `${item.file}${item.line ? `:${item.line}` : ''}`;
+        const render = answer.render;
         const problems = [
-          ...(known?.compile ?? []).map(item => `Compile error in ${at(item)}: ${item.message}`),
-          ...render.errors.map(error => `The home page throws: ${error}`),
-          ...render.faults,
-          ...(known?.types ?? []).map(item => `Type error in ${at(item)}: ${item.message}`),
-          ...(known?.lint ?? []).map(item => `Lint error${item.rule ? ` (${item.rule})` : ''} in ${at(item)}: ${item.message}`),
+          ...compile,
+          ...(render?.errors ?? []).map(error => `The home page throws: ${error}`),
+          ...(render?.faults ?? []),
+          ...answer.failed,
+          ...types,
+          ...lint,
+          ...(render?.outcomes ?? []).filter(outcome => !outcome.ok).map(outcome => outcome.detail ?? `${outcome.check} failed`),
           ...(checked?.status === 'failed' ? [`The checks failed: ${checked.summary}`] : []),
         ];
         return {
-          ok: problems.length === 0,
+          ok: problems.length === 0 && answer.loading.length === 0,
           draft: draft.tree,
           problems,
-          errors: render.errors,
-          faults: render.faults,
+          errors: render?.errors ?? [],
+          faults: render?.faults ?? [],
           diagnostics: known
             ? [...known.compile.map(item => ({ kind: 'compile', ...item })), ...known.types.map(item => ({ kind: 'types', ...item })), ...known.lint.map(item => ({ kind: 'lint', ...item }))]
             : [],
           diagnosed: !!known,
           checks: checked ? { status: checked.status, summary: checked.summary } : null,
+          outcomes: render?.outcomes ?? [],
+          loading: answer.loading,
+          image: render?.image ?? null,
         };
       },
       studioPreviewShot: (_: unknown, args: Args, ctx: GraphContext) =>
