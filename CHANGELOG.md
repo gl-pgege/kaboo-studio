@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.8 (2026-11-09)
+
+- `edit` runs however its script is reached. 0.2.7 ran it only when the path
+  it was given matched the module's URL exactly, so a path through a symlink,
+  or with a character a URL escapes, ran nothing and still exited 0. Its block
+  parser, applier and report are exported, and importing the script runs
+  nothing.
+
 ## 0.2.7 (2026-11-09)
 
 - `STUDIO_CODEARTIFACT_REGION` names the region of the CodeArtifact domain

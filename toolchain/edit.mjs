@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { isUtf8 } from 'node:buffer';
-import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
 const SEARCH = '<<<<<<< SEARCH';
 const DIVIDER = '=======';
@@ -27,7 +28,7 @@ function numbered(lines, first, last) {
   return shown.length > MAX_SHOWN ? [...shown.slice(0, 5), '    …', ...shown.slice(-5)] : shown;
 }
 
-function parseBlocks(input) {
+export function parseBlocks(input) {
   const lines = input.split('\n');
   if (lines.at(-1) === '') lines.pop();
   const blocks = [];
@@ -100,7 +101,7 @@ function missed(content, search, block, blocks, name) {
   return `${head} The closest lines, as they are now:\n${numbered(lines, Math.max(1, best - 1), last).join('\n')}`;
 }
 
-function applyBlocks(content, blocks, name) {
+export function applyBlocks(content, blocks, name) {
   const placed = [];
   blocks.forEach(([search, replace], index) => {
     const found = occurrences(content, search);
@@ -117,7 +118,7 @@ function applyBlocks(content, blocks, name) {
   return { content, placed };
 }
 
-function report(content, placed, name) {
+export function report(content, placed, name) {
   const lines = content.split('\n');
   const count = lineCount(content);
   const out = [`Changed ${name}: ${placed.length} ${placed.length === 1 ? 'block' : 'blocks'}.`];
@@ -165,4 +166,12 @@ function main(args) {
   }
 }
 
-process.exitCode = main(process.argv.slice(2));
+const real = file => {
+  try {
+    return realpathSync(file);
+  } catch {
+    return null;
+  }
+};
+
+if (process.argv[1] && real(process.argv[1]) === real(fileURLToPath(import.meta.url))) process.exitCode = main(process.argv.slice(2));
