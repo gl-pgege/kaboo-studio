@@ -33,7 +33,7 @@ export class ToolchainService {
   private async registryToken(): Promise<string | null> {
     if (!config.codeArtifactDomain) return null;
     if (!this.token || this.token.expires - Date.now() < LONGEST_SESSION_MS) {
-      this.codeArtifact ??= new CodeartifactClient({ region: config.region });
+      this.codeArtifact ??= new CodeartifactClient({ region: config.codeArtifactRegion });
       const result = await this.codeArtifact.send(
         new GetAuthorizationTokenCommand({ domain: config.codeArtifactDomain, domainOwner: config.codeArtifactOwner || undefined, durationSeconds: TOKEN_SECONDS }),
       );

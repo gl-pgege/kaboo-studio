@@ -147,6 +147,7 @@ defaults sets them before importing the module.
 | `STUDIO_DIAGNOSE_ON_CHANGE` | `true` | `false` checks on demand: a command or save only compiles what changed and updates the preview, and the design's health runs the type check, lint and page render once, on the latest draft |
 | `STUDIO_REGISTRY_SCOPES` | none | npm scopes sandboxes resolve from the registry too |
 | `STUDIO_NPM_REGISTRY`, `STUDIO_CODEARTIFACT_DOMAIN`, `STUDIO_CODEARTIFACT_OWNER` | Verdaccio on the host | Where sandboxes install packages; they have no internet |
+| `STUDIO_CODEARTIFACT_REGION` | `AWS_REGION` | The CodeArtifact domain's region, which can differ from the studio's: CodeArtifact is not offered in every region |
 | `STUDIO_WORKSPACES` | `docker` | `docker` locally, `agentcore` for AgentCore Code Interpreter |
 | `STUDIO_BROWSERS` | `local` | `local` Chromium, or `agentcore` for AgentCore Browser |
 | `STUDIO_SANDBOX_IMAGE` | `kaboo-studio/sandbox:local` | The Docker image built from `toolchain/` |

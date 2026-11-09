@@ -42,6 +42,7 @@ export const config = {
   npmRegistry: process.env.STUDIO_NPM_REGISTRY ?? 'http://host.docker.internal:4873',
   codeArtifactDomain: process.env.STUDIO_CODEARTIFACT_DOMAIN ?? '',
   codeArtifactOwner: process.env.STUDIO_CODEARTIFACT_OWNER ?? '',
+  codeArtifactRegion: process.env.STUDIO_CODEARTIFACT_REGION ?? process.env.AWS_REGION ?? 'us-east-1',
   toolchainScripts: process.env.STUDIO_TOOLCHAIN_SCRIPTS ?? path.join(packageRoot, 'toolchain'),
   templateDir: process.env.STUDIO_TEMPLATE_DIR ?? path.join(cwd, 'template'),
   sessionIdleMs: Number(process.env.STUDIO_SESSION_IDLE_MS ?? 15 * 60_000),

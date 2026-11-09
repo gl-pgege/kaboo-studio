@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { CodeartifactClient } from '@aws-sdk/client-codeartifact';
 import { config } from '../dist/engine/config.js';
 import { ToolchainService } from '../dist/engine/workspaces/toolchain.service.js';
 
@@ -48,6 +49,22 @@ test('sessions get a CodeArtifact token for the registry, reused while it outlas
 
   await npmrc(service);
   assert.equal(issued.length, 1);
+});
+
+test('the token is asked for in the CodeArtifact region, not the studio region', async t => {
+  const before = { npmRegistry: config.npmRegistry, codeArtifactDomain: config.codeArtifactDomain, region: config.region, codeArtifactRegion: config.codeArtifactRegion };
+  const send = CodeartifactClient.prototype.send;
+  t.after(() => {
+    Object.assign(config, before);
+    CodeartifactClient.prototype.send = send;
+  });
+  Object.assign(config, { npmRegistry: REGISTRY, codeArtifactDomain: 'endofszn-dev', region: 'ca-central-1', codeArtifactRegion: 'us-east-1' });
+  CodeartifactClient.prototype.send = async () => ({ authorizationToken: 'token', expiration: new Date(Date.now() + 12 * HOUR) });
+  const service = new ToolchainService({});
+  service.cachedScripts = [];
+
+  await npmrc(service);
+  assert.equal(await service.codeArtifact.config.region(), 'us-east-1');
 });
 
 test('a token with less time left than the longest session is replaced', async t => {

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.7 (2026-11-09)
+
+- `STUDIO_CODEARTIFACT_REGION` names the region of the CodeArtifact domain
+  sandboxes install from, and defaults to `AWS_REGION`. CodeArtifact is not
+  offered in every region, so a studio in ca-central-1 can now use a domain in
+  us-east-1. Before, the token was always asked for in the studio's own region.
+
 ## 0.2.6 (2026-11-04)
 
 - Health draws the home page once, at desktop width, after the compile, type
