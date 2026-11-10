@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -158,6 +158,42 @@ test('lint that did not run says so instead of reporting no errors', () => {
   assert.equal(fatal.length, 1);
   assert.match(fatal[0].message, /Lint did not run \(Oops! Something went wrong! ESLint could not find the config\.\), so 2 file\(s\) were not linted/);
   assert.match(lintResult({ status: 1, stdout: 'not json' }, ['app/a.tsx'])[0].message, /Lint did not run/);
+});
+
+const HALF_ANSWERING_DAEMON = `
+const { existsSync, readFileSync, writeFileSync } = require('node:fs');
+const path = require('node:path');
+const state = process.argv[1];
+const request = path.join(state, 'lint-request.json');
+const timer = setInterval(() => {
+  if (!existsSync(request)) return;
+  try {
+    const { id } = JSON.parse(readFileSync(request, 'utf8'));
+    writeFileSync(path.join(state, 'lint-' + id + '.json'), '[{"filePath":');
+    clearInterval(timer);
+  } catch {}
+}, 5);
+`;
+
+test('a lint answer the daemon is still writing is linted again instead of failing the command', async () => {
+  const state = path.join(dir, '.studio/state');
+  const pass = 'Starting compilation in watch mode...\nFound 0 errors. Watching for file changes.\n';
+  await put('node_modules/.bin/eslint', "#!/bin/sh\necho '[]'\n");
+  await chmod(path.join(dir, 'node_modules/.bin/eslint'), 0o755);
+  await writeFile(path.join(state, 'tsc.pid'), String(process.pid));
+  await writeFile(path.join(state, 'tsc.log'), pass);
+  const changed = await step({ run: "printf 'export const b = 2' > app/blocks/Lint.tsx" });
+  await writeFile(path.join(state, 'tsc.log'), `${pass}File change detected. Starting incremental compilation...\nFound 0 errors. Watching for file changes.\n`);
+  const daemon = spawn(process.execPath, ['-e', HALF_ANSWERING_DAEMON, state], { stdio: 'ignore' });
+  try {
+    await writeFile(path.join(state, 'lint-daemon.pid'), String(daemon.pid));
+    const checked = await step({ promote: changed.tree, check: true });
+    assert.deepEqual(checked.lint, []);
+  } finally {
+    daemon.kill();
+    await rm(path.join(state, 'lint-daemon.pid'), { force: true });
+    await rm(path.join(state, 'tsc.pid'), { force: true });
+  }
 });
 
 test('edit changes a file from inside a command, and the change is sent', async () => {

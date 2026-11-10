@@ -44,6 +44,12 @@ test('an answer cut short with nothing saved is still an error', async () => {
   await assert.rejects(drafts().run(session, { promote: 'tree-1' }), SyntaxError);
 });
 
+test('an error the workspace sends on stderr is reported as itself, not as no answer', async () => {
+  const { session } = sessionAnswering('');
+  session.workspace.exec = async () => ({ stdout: '', stderr: '\n@@STUDIO_RESULT@@{"error":"Unexpected end of JSON input"}', exitCode: 1 });
+  await assert.rejects(drafts().run(session, { promote: 'tree-1' }), { message: 'Unexpected end of JSON input' });
+});
+
 function checking(session, draft, { recorded = [], discarded = [] } = {}) {
   return new DraftService(
     { get: async () => ({ design: { id: 'd1' }, draft }) },

@@ -23,7 +23,9 @@ async function handle() {
     const present = files.filter(file => existsSync(path.join(root, file)));
     const results = present.length ? await eslint.lintFiles(present) : [];
     const out = results.map(result => ({ filePath: result.filePath, messages: result.messages.map(({ ruleId, severity, message, line, column }) => ({ ruleId, severity, message, line, column })) }));
-    await writeFile(path.join(state, `lint-${id}.json`), JSON.stringify(out));
+    const answer = path.join(state, `lint-${id}.json`);
+    await writeFile(`${answer}.tmp`, JSON.stringify(out));
+    await rename(`${answer}.tmp`, answer);
   } catch (error) {
     await writeFile(path.join(state, 'lint-daemon-error.txt'), String(error?.stack ?? error));
   } finally {

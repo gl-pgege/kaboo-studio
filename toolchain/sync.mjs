@@ -329,11 +329,13 @@ async function lintFiles(files) {
     let reports = null;
     if (alive(path.join(stateDir, 'lint-daemon.pid'))) {
       const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-      await writeFile(path.join(stateDir, 'lint-request.json'), JSON.stringify({ id, files: lintable }));
+      const request = path.join(stateDir, 'lint-request.json');
+      await writeFile(`${request}.tmp`, JSON.stringify({ id, files: lintable }));
+      await rename(`${request}.tmp`, request);
       const answer = path.join(stateDir, `lint-${id}.json`);
       for (let waited = 0; waited < 8000 && !existsSync(answer); waited += 40) await sleep(40);
       if (existsSync(answer)) {
-        reports = JSON.parse(await readFile(answer, 'utf8'));
+        reports = await readJson(answer, null);
         await rm(answer, { force: true });
       }
     }

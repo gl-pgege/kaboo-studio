@@ -28,9 +28,10 @@ export const RESULT_FILE = '.studio/state/result.json';
 export class SandboxError extends Error {}
 
 export function parseSyncOutput(stdout: string, stderr: string): SyncResult {
-  const at = stdout.lastIndexOf(RESULT_MARKER);
+  const output = stdout.includes(RESULT_MARKER) ? stdout : stderr;
+  const at = output.lastIndexOf(RESULT_MARKER);
   if (at < 0) throw new SandboxError(`The workspace did not answer: ${(stderr || stdout).slice(-800)}`);
-  const parsed = JSON.parse(stdout.slice(at + RESULT_MARKER.length)) as SyncResult & { error?: string };
+  const parsed = JSON.parse(output.slice(at + RESULT_MARKER.length)) as SyncResult & { error?: string };
   if (parsed.error) throw new SandboxError(parsed.error);
   return parsed;
 }

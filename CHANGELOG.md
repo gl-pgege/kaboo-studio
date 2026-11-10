@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.9 (2026-11-10)
+
+- A change that touches many files no longer fails with "Unexpected end of
+  JSON input". The lint daemon wrote its answer in place and the sync script
+  read it as soon as the file appeared, so a long answer could be read half
+  written and the whole command failed. The daemon now writes its answer, and
+  the sync script its request, to a temporary file renamed into place, and an
+  answer that cannot be read is linted again directly.
+- An error the toolchain reports on a workspace's stderr is reported as itself.
+  The answer was looked for on stdout only, so a failed sync in an AgentCore
+  workspace read as "The workspace did not answer", with the error buried in
+  the output.
+
 ## 0.2.8 (2026-11-09)
 
 - `edit` runs however its script is reached. 0.2.7 ran it only when the path
