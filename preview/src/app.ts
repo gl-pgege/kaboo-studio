@@ -24,6 +24,7 @@ interface Update {
   modules: Record<string, string>;
   deleted: string[];
   reload: boolean;
+  quiet?: boolean;
 }
 
 const UPDATE_WINDOW_MS = 3000;
@@ -138,6 +139,10 @@ export class PreviewApp {
       await this.reload();
       return;
     }
+    if (update.quiet && boot.manifest.vendor === this.registry.manifest.vendor) {
+      await this.applyQuietly(boot.manifest, Object.keys(update.modules), update, started);
+      return;
+    }
     if (boot.manifest.vendor !== this.registry.manifest.vendor) {
       await this.remount(boot.manifest);
       await nextPaint();
@@ -170,6 +175,26 @@ export class PreviewApp {
     this.bump();
     if (changed.some(file => routeFiles(this.routes).includes(file.replace(/^app\//, '')))) await this.router.revalidate();
     await nextPaint();
+    await this.acknowledge(update.tree, update.seq, started);
+  }
+
+  /**
+   * Takes new copies of the changed modules without re-evaluating what imports them, so the page keeps what it
+   * draws; each changed module's exports go out as a `studio:module-updated` event for the page to apply.
+   */
+  private async applyQuietly(manifest: Manifest, changed: string[], update: Update, started: number) {
+    const staged = this.createRegistry(manifest, this.registry, new Set(changed));
+    try {
+      await Promise.all(changed.map(file => staged.load(file)));
+    } catch (error) {
+      this.recordError(error);
+      await this.acknowledge(update.tree, update.seq, started, false);
+      return;
+    }
+    this.previous = this.registry;
+    this.registry = staged;
+    this.updatedAt = Date.now();
+    for (const path of changed) window.dispatchEvent(new CustomEvent('studio:module-updated', { detail: { path, exports: staged.exportsOf(path) } }));
     await this.acknowledge(update.tree, update.seq, started);
   }
 

@@ -13,6 +13,8 @@ export interface PreviewUpdate {
   deleted: string[];
   css: string | null;
   reload: boolean;
+  /** The pages already show these values: re-evaluate only the changed modules, without redrawing. */
+  quiet?: boolean;
 }
 
 export interface Ack extends PreviewAck {

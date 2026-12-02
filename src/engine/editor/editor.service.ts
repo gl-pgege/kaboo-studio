@@ -49,7 +49,7 @@ export class EditorService {
     return out;
   }
 
-  async save(designId: string, store: string, actor: Actor, files: EditedFile[], message?: string | null): Promise<SaveFilesResponse> {
+  async save(designId: string, store: string, actor: Actor, files: EditedFile[], message?: string | null, { quiet = false }: { quiet?: boolean } = {}): Promise<SaveFilesResponse> {
     const { draft } = await this.designs.get(designId, store);
     const current = await this.versions.tree(store, draft.tree);
     const conflicts = files.filter(file => (current[file.path] ?? null) !== file.baseHash).map(file => file.path);
@@ -66,7 +66,7 @@ export class EditorService {
       store,
       actor,
       { kind: 'files', write, delete: remove },
-      run ? { owner, ownerTtlMs: RUN_HOLD_MS, diagnose: config.diagnoseOnChange } : { owner, releaseAfter: true, diagnose: config.diagnoseOnChange },
+      run ? { owner, ownerTtlMs: RUN_HOLD_MS, diagnose: config.diagnoseOnChange && !quiet, quiet } : { owner, releaseAfter: true, diagnose: config.diagnoseOnChange && !quiet, quiet },
     );
     const names = [...outcome.result.changed, ...outcome.result.deleted];
     const version =

@@ -328,7 +328,7 @@ export class StudioGraph {
         const { design } = await this.design(ctx, args.design);
         const files = z.array(editedFileSchema).min(1, 'Choose at least one file to save').max(200).parse((args.files as Args[]).map(file => ({ path: file.path, contents: file.contents ?? null, baseHash: file.baseHash ?? null })));
         const message = typeof args.message === 'string' ? args.message.trim() || null : null;
-        const saved = await this.editor.save(args.design, storeOf(ctx), ctx.actor, files, message);
+        const saved = await this.editor.save(args.design, storeOf(ctx), ctx.actor, files, message, { quiet: args.quiet === true });
         const touched = [...saved.result.changed, ...saved.result.deleted];
         if (touched.length) this.record(ctx, 'saved', design, { files: touched, version: saved.version?.number ?? null, message });
         return {

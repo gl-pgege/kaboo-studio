@@ -74,6 +74,17 @@ test('a save is checked as it lands unless the host checks on demand', async () 
   }
 });
 
+test('a quiet save skips the check, tells the pages not to redraw, and still makes a version', async () => {
+  const { editor, changes, commits } = fakes({ 'a.ts': sha('a') });
+  const saved = await editor.save('d1', 'north', person, [{ path: 'a.ts', contents: 'b', baseHash: sha('a') }], 'Scenario: x 1 → 2', { quiet: true });
+  assert.equal(changes[0].options.diagnose, false);
+  assert.equal(changes[0].options.quiet, true);
+  assert.equal(commits[0].message, 'Scenario: x 1 → 2');
+  assert.equal(saved.version.number, 2);
+  await editor.save('d1', 'north', person, [{ path: 'a.ts', contents: 'c', baseHash: sha('a') }]);
+  assert.equal(changes[1].options.quiet, false);
+});
+
 test('an assistant run owns its writes for the whole run, a person only for the save', async () => {
   const { editor, changes } = fakes({ 'a.ts': sha('a') });
   await editor.save('d1', 'north', { kind: 'assistant', name: 'Builder', runId: 'run-7' }, [{ path: 'a.ts', contents: 'b', baseHash: sha('a') }]);

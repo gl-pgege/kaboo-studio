@@ -189,7 +189,7 @@ function drafting(actor, { types = [] } = {}) {
 test("an assistant's clean change starts health's drawing and does not wait for the preview", async () => {
   const { change, published, prepared, tree } = drafting({ kind: 'assistant', name: 'builder', chatId: 'c1', runId: 'r1' });
   await change();
-  assert.deepEqual(published, [{ wait: false }]);
+  assert.deepEqual(published, [{ wait: false, quiet: false }]);
   assert.deepEqual(prepared, [tree]);
 });
 
@@ -200,6 +200,6 @@ test("a change with type errors draws nothing, and a person's save still waits f
 
   const person = drafting({ kind: 'person', name: 'Pat', personId: 'u1' });
   await person.change();
-  assert.deepEqual(person.published, [{ wait: true }]);
+  assert.deepEqual(person.published, [{ wait: true, quiet: false }]);
   assert.deepEqual(person.prepared, []);
 });

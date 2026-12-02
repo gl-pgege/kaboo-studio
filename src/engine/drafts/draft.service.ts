@@ -23,6 +23,8 @@ export interface ChangeOptions {
   ownerTtlMs?: number;
   releaseAfter?: boolean;
   diagnose?: boolean;
+  /** Values the open pages already show: they take the changed files without redrawing. */
+  quiet?: boolean;
 }
 
 export interface ChangeOutcome {
@@ -89,13 +91,13 @@ export class DraftService {
     const { draft: initial } = await this.designs.get(designId, store);
     await this.writers.claim(initial.id, options.owner, options.ownerTtlMs ?? 120_000);
     try {
-      return await this.writers.exclusive(initial.id, () => this.apply(designId, store, actor, step, options.diagnose ?? false));
+      return await this.writers.exclusive(initial.id, () => this.apply(designId, store, actor, step, options.diagnose ?? false, options.quiet ?? false));
     } finally {
       if (options.releaseAfter) await this.writers.release(initial.id, options.owner);
     }
   }
 
-  private async apply(designId: string, store: string, actor: Actor, step: ChangeStep, diagnose: boolean): Promise<ChangeOutcome> {
+  private async apply(designId: string, store: string, actor: Actor, step: ChangeStep, diagnose: boolean, quiet = false): Promise<ChangeOutcome> {
     const { design, draft } = await this.designs.get(designId, store);
     const session = await this.workspaces.forDraft(design, draft);
     const payload = { ...(await this.payload(store, draft, step)), diagnose };
@@ -144,7 +146,7 @@ export class DraftService {
     const preview =
       tree !== draft.tree
         ? await this.preview
-            .publish(design, tree, sync, session, () => this.run(session, { promote: tree, compileAll: true }), { wait: diagnose && actor.kind === 'person' })
+            .publish(design, tree, sync, session, () => this.run(session, { promote: tree, compileAll: true }), { wait: diagnose && actor.kind === 'person', quiet })
             .catch(error => {
               this.logger.warn(`Publishing the preview of ${design.id} failed: ${String(error)}`);
               return null;

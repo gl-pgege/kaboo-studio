@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.10 (2026-12-01)
+
+- `saveStudioDesignFiles` takes `quiet` for values the open pages already show,
+  such as a person's scenario inputs. A quiet save still makes a version, but
+  skips the type and lint check, and the preview takes new copies of the changed
+  modules without re-evaluating what imports them: the page is not redrawn, so
+  open popovers stay open and charts keep their state. Each changed module's
+  exports go out as a `studio:module-updated` window event, so every open view
+  of the design can apply the new values. A change that needs a reload anyway
+  (root, routes, packages, a deletion or a new vendor bundle) reloads as before.
+
 ## 0.2.9 (2026-11-10)
 
 - A change that touches many files no longer fails with "Unexpected end of

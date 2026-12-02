@@ -81,6 +81,18 @@ test('a change nobody checks is published without waiting for the preview to ans
   assert.equal(published.length, 2);
 });
 
+test('a quiet change is marked so pages take it without redrawing, unless it needs a reload anyway', async () => {
+  const { preview, published } = fakes();
+  const full = sync({ tree: 't1', previousTree: 't1', modules: { 'app/root.tsx': module('root'), 'app/blocks/Hero.tsx': module('hero') } });
+  await preview.publish(design, 't1', sync({ previousTree: null }), {}, async () => full);
+  await preview.publish(design, 't2', sync({ changed: [{ path: 'app/blocks/Hero.tsx' }], modules: { 'app/blocks/Hero.tsx': module('hero 2') } }), {}, async () => full, { wait: false, quiet: true });
+  assert.equal(published.at(-1).quiet, true);
+  assert.equal(published.at(-1).reload, false);
+  await preview.publish(design, 't2', sync({ changed: [{ path: 'app/root.tsx' }], modules: { 'app/root.tsx': module('root 2') } }), {}, async () => full, { wait: false, quiet: true });
+  assert.equal(published.at(-1).reload, true);
+  assert.equal(published.at(-1).quiet, undefined);
+});
+
 test('root, routes, packages and deletions reload the preview; compile errors publish nothing new', async () => {
   const { preview, published } = fakes();
   const full = sync({ tree: 't1', previousTree: 't1', modules: { 'app/root.tsx': module('root'), 'app/blocks/Hero.tsx': module('hero') } });

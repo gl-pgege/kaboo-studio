@@ -391,9 +391,10 @@ type Mutation {
     restoreStudioDesignVersion(design: String!, version: Int!): StudioDesignVersion! @access(level: EDIT)
     """
     Owners only: saves files as one version. Each file carries the hash it was edited from; a file someone changed
-    since isn't saved and comes back in conflicts. Type and lint errors come back too.
+    since isn't saved and comes back in conflicts. Type and lint errors come back too. quiet saves values the open
+    pages already show: no type check, and the pages take the new files without redrawing.
     """
-    saveStudioDesignFiles(design: String!, files: [StudioDesignFileInput!]!, message: String): StudioDesignSaveResult! @access(level: EDIT)
+    saveStudioDesignFiles(design: String!, files: [StudioDesignFileInput!]!, message: String, quiet: Boolean): StudioDesignSaveResult! @access(level: EDIT)
     "Changes text written in the design's code, at the element the preview names (file:line:column), as a new version. before is the text as shown; text built from data can't be changed this way."
     editStudioText(design: String!, at: String!, before: String!, after: String!): StudioDesignSaveResult! @access(level: EDIT)
     "Changes a picture whose src is written in the design's code, at the element the preview names, to a picture from the store's Assets, as a new version."
