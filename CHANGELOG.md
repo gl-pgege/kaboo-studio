@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.12 (2026-12-14)
+
+- A preview left open longer than its token lasts keeps working. A request the
+  studio refuses for an expired token asks the host page for a fresh one
+  (`token-expired`), and is sent again with it; the page's data calls, module
+  loads and update stream all move to the new token, with no reload, so nothing
+  the reader drafted is lost. The page asks only a host that posted
+  `renews-token`, and a host answers `token` with the new token, or with null
+  when it has none, which lets the refusal stand. Hosts that do not take part
+  see what they saw before.
+
 ## 0.2.11 (2026-12-14)
 
 - A change's type check reads its own pass of the type watcher. A pass that was
