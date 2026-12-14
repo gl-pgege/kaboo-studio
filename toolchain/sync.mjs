@@ -234,17 +234,25 @@ function tscLogSize() {
   return readFileSyncSafe(path.join(stateDir, 'tsc.log')).length;
 }
 
+/**
+ * The type errors of the first pass the watcher started after `offset`, or null while none has finished.
+ * A pass that was already running when the change was written ends after the offset too, but it never saw
+ * the change, so its result is not the change's: only a pass whose start is in the log after the offset counts.
+ */
+export function typesSince(log, offset) {
+  const fresh = log.slice(offset);
+  const starts = [fresh.indexOf('Starting incremental compilation'), fresh.indexOf('Starting compilation in watch mode')].filter(index => index >= 0);
+  if (!starts.length) return null;
+  const pass = fresh.slice(Math.min(...starts));
+  const end = pass.search(/Found \d+ errors?\. Watching for file changes/);
+  return end < 0 ? null : typeErrors(pass.slice(0, end));
+}
+
 async function waitForTypes(offset, timeoutMs) {
   const started = performance.now();
   while (performance.now() - started < timeoutMs) {
-    const log = readFileSyncSafe(path.join(stateDir, 'tsc.log'));
-    const fresh = log.slice(offset);
-    const found = fresh.lastIndexOf('Found ');
-    if (found >= 0 && /Found \d+ errors?\. Watching for file changes/.test(fresh.slice(found))) {
-      const cycle = fresh.slice(0, found);
-      const start = Math.max(cycle.lastIndexOf('Starting incremental compilation'), cycle.lastIndexOf('Starting compilation in watch mode'));
-      return typeErrors(start >= 0 ? cycle.slice(start) : cycle);
-    }
+    const types = typesSince(readFileSyncSafe(path.join(stateDir, 'tsc.log')), offset);
+    if (types) return types;
     await sleep(40);
   }
   return null;

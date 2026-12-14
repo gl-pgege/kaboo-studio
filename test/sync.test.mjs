@@ -7,7 +7,7 @@ import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { existsSync } from 'node:fs';
-import { latestTypes, lintResult, treeId as sandboxTreeId, typeResult } from '../toolchain/sync.mjs';
+import { latestTypes, lintResult, treeId as sandboxTreeId, typeResult, typesSince } from '../toolchain/sync.mjs';
 import { parseSyncOutput } from '../dist/engine/drafts/sync-result.js';
 import { treeId } from '../dist/engine/versions/tree.js';
 
@@ -106,6 +106,20 @@ test('a type pass still running is not read as the answer', () => {
   assert.equal(latestTypes(log, 0), null);
   assert.deepEqual(latestTypes(`${log}Found 0 errors. Watching for file changes.\n`, 0), []);
   assert.equal(latestTypes(`${log}Found 0 errors. Watching for file changes.\n`, log.length), null);
+});
+
+test("a pass that was already running when the change was written is not the change's answer", () => {
+  const error = "app/lib/price.ts(1,14): error TS2322: Type 'string' is not assignable to type 'number'.\n";
+  const running = 'Starting compilation in watch mode...\nFound 0 errors. Watching for file changes.\nFile change detected. Starting incremental compilation...\n';
+  // The stale pass finishes after the offset, with no start of its own after it.
+  const stale = `${running}Found 0 errors. Watching for file changes.\n`;
+  assert.equal(typesSince(stale, running.length), null);
+  // The pass the change started is the answer.
+  const answered = `${stale}File change detected. Starting incremental compilation...\n${error}Found 1 error. Watching for file changes.\n`;
+  assert.equal(typesSince(answered, running.length).length, 1);
+  assert.equal(typesSince(answered, running.length)[0].file, 'app/lib/price.ts');
+  // A pass still running is not read either.
+  assert.equal(typesSince(`${stale}File change detected. Starting incremental compilation...\n`, running.length), null);
 });
 
 test('a change nobody checks notes where the type watcher had got to', async () => {

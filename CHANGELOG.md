@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.11 (2026-12-14)
+
+- A change's type check reads its own pass of the type watcher. A pass that was
+  already running when the change was written finished after it and was taken
+  as its answer, so a change that added a type error could report "no errors",
+  most often right after health had drawn the page and the watcher lagged
+  behind. Only a pass whose start comes after the change now counts
+  (`typesSince` in `toolchain/sync.mjs`).
+
 ## 0.2.10 (2026-12-01)
 
 - `saveStudioDesignFiles` takes `quiet` for values the open pages already show,
