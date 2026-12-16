@@ -22,6 +22,20 @@ export interface Workspace {
   stop(): Promise<void>;
 }
 
+/**
+ * The provider says the workspace no longer exists (stopped, timed out or reclaimed), and the call never ran in it.
+ * WorkspaceService answers it by starting a fresh workspace for the draft and running the call there once.
+ */
+export class WorkspaceGoneError extends Error {
+  constructor(
+    readonly workspaceId: string,
+    cause?: unknown,
+  ) {
+    super(`Workspace ${workspaceId} has ended`, { cause });
+    this.name = 'WorkspaceGoneError';
+  }
+}
+
 export abstract class WorkspaceProvider {
   abstract readonly name: string;
   abstract start(label: string): Promise<Workspace>;

@@ -6,13 +6,20 @@ import {
   StopCodeInterpreterSessionCommand,
 } from '@aws-sdk/client-bedrock-agentcore';
 import { config } from '../config';
-import { type CommandResult, parseReadOutput, READ_SCRIPT, shellQuote, type Workspace, type WorkspaceFile, WorkspaceProvider } from './workspace';
+import { type CommandResult, parseReadOutput, READ_SCRIPT, shellQuote, type Workspace, type WorkspaceFile, WorkspaceGoneError, WorkspaceProvider } from './workspace';
 
 const ROOT = 'design';
 const ERROR_EVENTS = ['accessDeniedException', 'conflictException', 'internalServerException', 'resourceNotFoundException', 'serviceQuotaExceededException', 'throttlingException', 'validationException'] as const;
 const INLINE_LIMIT = 96 * 1024;
 
 const clean = (text: string | undefined) => (text ?? '').replace(/\r/g, '');
+
+/** AgentCore refuses a call on a session that has ended ("... is not active") or no longer exists, before running it. */
+export function isSessionGone(error: unknown): boolean {
+  const { name, message } = (error ?? {}) as { name?: string; message?: string };
+  if (name === 'ResourceNotFoundException') return true;
+  return name === 'ValidationException' && /session .* is not active|session .* (was )?not found|session .* (has been )?terminated/i.test(message ?? '');
+}
 
 class CodeInterpreterWorkspace implements Workspace {
   readonly provider = 'agentcore';
@@ -23,7 +30,11 @@ class CodeInterpreterWorkspace implements Workspace {
   ) {}
 
   private async invoke(name: 'executeCommand' | 'startCommandExecution' | 'writeFiles' | 'readFiles', args: Record<string, unknown>): Promise<CommandResult> {
-    const response = await this.client.send(new InvokeCodeInterpreterCommand({ codeInterpreterIdentifier: config.codeInterpreter, sessionId: this.id, name, arguments: args }));
+    const response = await this.client
+      .send(new InvokeCodeInterpreterCommand({ codeInterpreterIdentifier: config.codeInterpreter, sessionId: this.id, name, arguments: args }))
+      .catch(error => {
+        throw isSessionGone(error) ? new WorkspaceGoneError(this.id, error) : error;
+      });
     let result: CommandResult = { stdout: '', stderr: '', exitCode: 0 };
     for await (const event of response.stream ?? []) {
       if (event.result) {

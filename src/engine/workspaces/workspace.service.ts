@@ -10,7 +10,7 @@ import { metrics } from '../scaling/metrics';
 import { sha256 } from '../versions/tree';
 import { VersionStore } from '../versions/version-store.service';
 import { ToolchainService } from './toolchain.service';
-import { type Workspace, WorkspaceProvider, envFile } from './workspace';
+import { type CommandResult, type Workspace, type WorkspaceFile, WorkspaceGoneError, WorkspaceProvider, envFile } from './workspace';
 
 export interface OpenSession {
   id: string;
@@ -20,6 +20,78 @@ export interface OpenSession {
 }
 
 const TOUCH_EVERY_MS = 30_000;
+
+/**
+ * The workspace handed out for a draft or a store's renders. When the provider says it has ended (AgentCore stopped or
+ * reclaimed it, or it outlived its session), the call never ran there: a fresh workspace is opened through `reopen`
+ * and the call runs once more in it. Callers holding the session, and the cached session itself, move to the new one,
+ * so an ended workspace can't be handed out again.
+ */
+class HealingWorkspace implements Workspace {
+  private healing?: Promise<Workspace>;
+
+  constructor(
+    private inner: Workspace,
+    private readonly reopen: (gone: Workspace) => Promise<Workspace>,
+  ) {}
+
+  get provider() {
+    return this.inner.provider;
+  }
+
+  get id() {
+    return this.inner.id;
+  }
+
+  private async call<T>(work: (workspace: Workspace) => Promise<T>): Promise<T> {
+    const current = this.inner;
+    try {
+      return await work(current);
+    } catch (error) {
+      if (!(error instanceof WorkspaceGoneError)) throw error;
+      if (this.inner === current) {
+        // Calls failing together share one replacement.
+        this.healing ??= this.reopen(current)
+          .then(next => (this.inner = next))
+          .finally(() => (this.healing = undefined));
+        await this.healing;
+      }
+      return work(this.inner);
+    }
+  }
+
+  exec(command: string, timeoutMs?: number): Promise<CommandResult> {
+    return this.call(workspace => workspace.exec(command, timeoutMs));
+  }
+
+  background(command: string): Promise<void> {
+    return this.call(workspace => workspace.background(command));
+  }
+
+  write(files: WorkspaceFile[]): Promise<void> {
+    return this.call(workspace => workspace.write(files));
+  }
+
+  read(paths: string[]): Promise<Map<string, Buffer>> {
+    return this.call(workspace => workspace.read(paths));
+  }
+
+  extract(archive: { url: string | null; localPath: string | null; bytes: () => Promise<Buffer> }): Promise<void> {
+    return this.call(workspace => workspace.extract(archive));
+  }
+
+  upload(file: string, target: { url: string | null; localPath: string | null }): Promise<void> {
+    return this.call(workspace => workspace.upload(file, target));
+  }
+
+  alive(): Promise<boolean> {
+    return this.inner.alive();
+  }
+
+  stop(): Promise<void> {
+    return this.inner.stop();
+  }
+}
 
 @Injectable()
 export class WorkspaceService implements OnModuleInit, OnModuleDestroy {
@@ -51,10 +123,12 @@ export class WorkspaceService implements OnModuleInit, OnModuleDestroy {
   forDraft(design: Design, draft: Draft): Promise<OpenSession> {
     let pending = this.open.get(draft.id);
     if (!pending) {
-      pending = this.resolve(design, draft).catch(error => {
-        this.open.delete(draft.id);
-        throw error;
-      });
+      pending = this.resolve(design, draft)
+        .then(session => this.healing(session, () => this.reopenDraft(draft.id)))
+        .catch(error => {
+          this.open.delete(draft.id);
+          throw error;
+        });
       this.open.set(draft.id, pending);
     }
     return pending;
@@ -89,15 +163,7 @@ export class WorkspaceService implements OnModuleInit, OnModuleDestroy {
       pending = this.writers
         .lock(
           `studio:session:${key}`,
-          async () => {
-            const existing = await this.prisma.session.findFirst({ where: { store, purpose: 'render', status: 'ready', provider: this.provider.name }, orderBy: { startedAt: 'desc' } });
-            if (existing) {
-              const workspace = this.provider.attach(existing.externalId);
-              if (await workspace.alive()) return { id: existing.id, draftId: null, store, workspace };
-              await this.markStopped(existing.id);
-            }
-            return this.startBuild(store, 'render');
-          },
+          async () => this.healing(await this.openRender(store), () => this.openRender(store)),
           config.sessionWaitMs + 5 * 60_000,
         )
         .catch(error => {
@@ -107,6 +173,37 @@ export class WorkspaceService implements OnModuleInit, OnModuleDestroy {
       this.open.set(key, pending);
     }
     return pending;
+  }
+
+  private async openRender(store: string): Promise<OpenSession> {
+    const existing = await this.prisma.session.findFirst({ where: { store, purpose: 'render', status: 'ready', provider: this.provider.name }, orderBy: { startedAt: 'desc' } });
+    if (existing) {
+      const workspace = this.provider.attach(existing.externalId);
+      if (await workspace.alive()) return { id: existing.id, draftId: null, store, workspace };
+      await this.markStopped(existing.id);
+    }
+    return this.startBuild(store, 'render');
+  }
+
+  /** Wraps a session's workspace so an ended one is replaced on first use (HealingWorkspace). */
+  private healing(session: OpenSession, reopen: () => Promise<OpenSession>): OpenSession {
+    const healed: OpenSession = { ...session };
+    healed.workspace = new HealingWorkspace(session.workspace, async gone => {
+      this.logger.warn(`The ${this.provider.name} workspace ${gone.id} (session ${healed.id}) has ended; opening a fresh one`);
+      metrics.count('WorkspacesReplaced');
+      this.touched.delete(healed.id);
+      await this.markEnded(healed.id);
+      const next = await reopen();
+      healed.id = next.id;
+      return next.workspace;
+    });
+    return healed;
+  }
+
+  /** A fresh workspace for the draft as it is now, after its last one ended. */
+  private async reopenDraft(draftId: string): Promise<OpenSession> {
+    const { design, ...draft } = await this.prisma.draft.findUniqueOrThrow({ where: { id: draftId }, include: { design: true } });
+    return this.resolve(design, draft);
   }
 
   freshSession(store: string, purpose: 'deploy'): Promise<OpenSession> {
@@ -219,10 +316,17 @@ export class WorkspaceService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async stopSession(session: Session): Promise<void> {
+    // Stopped in the database first: a request arriving while the workspace stops must not find the session ready and
+    // cache it again (it would then be handed out after the provider ended it).
+    await this.markEnded(session.id);
     this.open.delete(session.draftId ?? `render:${session.store}`);
     this.touched.delete(session.id);
     if (session.externalId && session.provider === this.provider.name) await this.provider.attach(session.externalId).stop();
-    await this.markStopped(session.id);
+  }
+
+  /** Marks a session stopped unless it already is (another task may have stopped it). */
+  private async markEnded(id: string): Promise<void> {
+    await this.prisma.session.updateMany({ where: { id, status: { in: ['starting', 'ready'] } }, data: { status: 'stopped', stoppedAt: new Date() } });
   }
 
   private async markStopped(id: string): Promise<void> {
