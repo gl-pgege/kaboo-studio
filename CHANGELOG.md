@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.2.14 (2026-12-16)
+
+- Screenshots stay within the size a model accepts. A whole-page phone shot
+  was taken at the phone's pixel ratio, so a page cut at 6000 CSS px became a
+  12,000 px picture, which Bedrock refuses (8000 px a side), ending the agent's
+  turn. Whole-page shots, and element shots that would be too large, are now
+  taken at one pixel per CSS pixel and cut at 6000.
+- `studio open <path> --phone --desktop` looks at the page on both screens in
+  one call: both outlines, and both screenshots with `--screenshot`. The page
+  stays open on the desktop. The `studio` help lists `--phone` and `--desktop`,
+  and `studioPreviewShot`'s description shows how to ask for both.
+
+## 0.2.13 (2026-12-16)
+
+- A sandbox the provider has ended (AgentCore's "session … is not active") is
+  replaced, and the command runs again in the new one, once; calls failing
+  together share one replacement. The ended session is marked stopped and never
+  handed out again, and a request arriving while an idle session stops gets a
+  fresh one.
+
 ## 0.2.12 (2026-12-14)
 
 - A preview left open longer than its token lasts keeps working. A request the
