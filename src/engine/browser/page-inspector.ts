@@ -10,18 +10,31 @@ export interface Shot {
 
 const THROTTLE = process.env.REVIEW_THROTTLE ? process.env.REVIEW_THROTTLE === 'true' : process.env.NODE_ENV === 'production';
 export const MAX_SHOT_HEIGHT = 6000;
+export const MAX_IMAGE_SIDE = 8000;
 const DEVICE_FOR: Record<AuditDevice, 'phone' | 'desktop'> = { mobile: 'phone', desktop: 'desktop' };
 
 @Injectable()
 export class PageInspector {
   constructor(private readonly browsers: BrowserSessions) {}
 
+  /**
+   * Pictures for a model, which refuses one with a side over MAX_IMAGE_SIDE pixels (Bedrock: 8000). Tall pictures
+   * (the whole page, a long element) are taken at one pixel per CSS pixel and cut at MAX_SHOT_HEIGHT: at a phone's
+   * pixel ratio of 2, a 6000 px page would otherwise make a 12,000 px picture and end the agent's turn.
+   */
   async screenshot(page: Page, target: Locator | null, full = false): Promise<Buffer> {
-    if (target) return target.screenshot({ type: 'jpeg', quality: 70, timeout: 5000 });
+    if (target) {
+      const box = await target.boundingBox();
+      const ratio = await page.evaluate(() => devicePixelRatio);
+      if (!box || Math.max(box.width, box.height) * ratio <= MAX_IMAGE_SIDE) return target.screenshot({ type: 'jpeg', quality: 70, timeout: 5000 });
+      const scroll = await page.evaluate(() => ({ x: scrollX, y: scrollY }));
+      const clip = { x: box.x + scroll.x, y: box.y + scroll.y, width: Math.min(box.width, MAX_SHOT_HEIGHT), height: Math.min(box.height, MAX_SHOT_HEIGHT) };
+      return page.screenshot({ type: 'jpeg', quality: 65, fullPage: true, scale: 'css', clip });
+    }
     if (!full) return page.screenshot({ type: 'jpeg', quality: 70 });
     const height = Math.min(await page.evaluate(() => document.documentElement.scrollHeight), MAX_SHOT_HEIGHT);
     const width = await page.evaluate(() => innerWidth);
-    return page.screenshot({ type: 'jpeg', quality: 65, fullPage: true, clip: { x: 0, y: 0, width, height } });
+    return page.screenshot({ type: 'jpeg', quality: 65, fullPage: true, scale: 'css', clip: { x: 0, y: 0, width, height } });
   }
 
   async stableScreenshot(page: Page, full = false, withinMs = 3000): Promise<{ jpeg: Buffer; stable: boolean }> {
