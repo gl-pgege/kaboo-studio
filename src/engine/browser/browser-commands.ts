@@ -57,6 +57,14 @@ export class BrowserCommands implements OnModuleDestroy {
     if (name === 'audit') return this.audit(caller, design, draft, args);
     if (name === 'flow') return this.flow(caller, design, draft, args, owner);
     if (name === 'compare') return this.compare(design, draft, args);
+    // `open … --phone --desktop` looks at the page on both, in one call: the phone, then the desktop, where the
+    // page stays open for the next command.
+    if (name === 'open' && args.includes('--phone') && args.includes('--desktop')) {
+      const rest = args.filter(arg => arg !== '--phone' && arg !== '--desktop');
+      const phone = await this.run(caller, name, [...rest, '--phone'], owner);
+      const desktop = await this.run(caller, name, [...rest, '--desktop'], owner);
+      return { text: `${phone.text}\n\n${desktop.text}`, images: [...phone.images, ...desktop.images], result: null };
+    }
     const device = deviceOf(args);
     const newVisitor = has(args, '--new-visitor');
     const withShot = has(args, '--screenshot');

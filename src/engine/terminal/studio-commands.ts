@@ -40,7 +40,9 @@ const HELP = `Studio commands (they run in the studio, not the workspace):
                                     scratch copies of the design to try directions side by side
   studio bg <command>               run a long command in the background; studio bg-status <id> to follow it
   studio open, inspect, click, fill, select, press, hover, swipe, scroll, scroll-to, back, wait, eval, flow, audit, compare, check
-                                    look at and use the preview like a shopper`;
+                                    look at and use the preview like a shopper
+                                    --phone (390 wide) or --desktop (1366 wide) picks the screen, kept for later commands;
+                                    open <path> --phone --desktop --screenshot looks at both in one call`;
 
 function flagValue(args: string[], name: string): string | undefined {
   const index = args.indexOf(name);

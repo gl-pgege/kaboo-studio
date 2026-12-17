@@ -356,7 +356,7 @@ type Query {
     studioDesignCheck(design: String!, version: Int): JSON @access(level: VIEW)
     "What still needs fixing in the design's draft: compile, type and lint errors from the latest change first; when there are none, the home page drawn once at desktop width in a fresh browser, with the errors it threw, the host's checks and a picture of it. An assistant's change starts that drawing in the background, so it is usually ready. Ask it before ending a turn that changed the design."
     studioDesignHealth(design: String!): StudioDesignHealth! @access(level: VIEW)
-    "A screenshot of the design's preview (the draft, or a version) at path: the first screen, or the whole page with fullPage. Phone unless device says."
+    "A screenshot of the design's preview (the draft, or a version) at path: the first screen, or the whole page with fullPage. Phone unless device says; for both, ask twice in one query with aliases (phone: studioPreviewShot(…, device: phone) desktop: studioPreviewShot(…, device: desktop))."
     studioPreviewShot(design: String!, version: Int, path: String, device: StudioDevice, fullPage: Boolean): StudioImage! @access(level: VIEW)
     "The preview's page as text, as a shopper's screen reader meets it: headings, links, buttons and text, each with the file and line it comes from, and where the screen ends. Phone unless device says."
     studioPreviewOutline(design: String!, version: Int, path: String, device: StudioDevice): String! @access(level: VIEW)
