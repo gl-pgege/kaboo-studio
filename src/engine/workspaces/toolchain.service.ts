@@ -52,8 +52,11 @@ export class ToolchainService {
     return `toolchains/${sha256(lockfile)}.tar.gz`;
   }
 
-  async install(workspace: Workspace, lockfile: Buffer | null): Promise<'cache' | 'install' | 'none'> {
+  async install(workspace: Workspace, lockfile: Buffer | null): Promise<'template' | 'cache' | 'install' | 'none'> {
     if (!lockfile) return 'none';
+    // A sandbox template built with this lockfile already holds its node_modules (E2B).
+    const baked = await workspace.exec('cat .studio/state/lockfile.sha 2>/dev/null; true');
+    if (baked.stdout.trim() === sha256(lockfile)) return 'template';
     const key = this.key(lockfile);
     if (await this.storage.has(key)) {
       const localPath = this.storage.localPath(key);

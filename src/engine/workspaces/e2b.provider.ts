@@ -1,0 +1,181 @@
+import { randomUUID } from 'node:crypto';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { NotFoundError, Sandbox, SandboxNotFoundError } from 'e2b';
+import { config } from '../config';
+import { type CommandResult, parseReadOutput, READ_SCRIPT, shellQuote, type Workspace, type WorkspaceFile, WorkspaceGoneError, WorkspaceProvider } from './workspace';
+
+const ROOT = '/workspace/design';
+/** How often a busy workspace pushes its pause deadline back (one API call). */
+const EXTEND_EVERY_MS = 30_000;
+
+/**
+ * Whether the sandbox itself has ended, asked of E2B rather than read from the error: a missing file inside a live
+ * sandbox is also a NotFoundError, and treating it as an ended sandbox would replace a working one.
+ */
+async function ended(id: string, error: unknown): Promise<boolean> {
+  if (error instanceof SandboxNotFoundError) return true;
+  if (!(error instanceof NotFoundError) && !/sandbox|connect|ECONNRESET|socket|502|503/i.test(String((error as Error)?.message ?? error))) return false;
+  try {
+    const info = await Sandbox.getInfo(id);
+    return info.state !== 'running' && info.state !== 'paused';
+  } catch (lookup) {
+    return lookup instanceof SandboxNotFoundError || lookup instanceof NotFoundError;
+  }
+}
+
+/**
+ * A design's sandbox on E2B (self-hosted Firecracker microVMs). An idle sandbox is paused with its memory rather than
+ * stopped (lifecycle onTimeout: pause, autoResume), so the type checker, the lint daemon and node_modules survive, and
+ * the next call resumes it in about 0.3 s. Network: nothing but the package registry.
+ */
+class E2BWorkspace implements Workspace {
+  readonly provider = 'e2b';
+  private connected?: Promise<Sandbox>;
+  private extended = 0;
+
+  constructor(readonly id: string, sandbox?: Sandbox) {
+    if (sandbox) {
+      this.connected = Promise.resolve(sandbox);
+      this.extended = Date.now();
+    }
+  }
+
+  /** The sandbox, resumed if it was paused, with its pause deadline pushed back while it's in use. */
+  private async sandbox(): Promise<Sandbox> {
+    this.connected ??= Sandbox.connect(this.id, { timeoutMs: config.e2bIdleMs }).catch(async error => {
+      this.connected = undefined;
+      throw (await ended(this.id, error)) ? new WorkspaceGoneError(this.id, error) : error;
+    });
+    const sandbox = await this.connected;
+    if (Date.now() - this.extended > EXTEND_EVERY_MS) {
+      this.extended = Date.now();
+      await sandbox.setTimeout(config.e2bIdleMs).catch(async error => {
+        if (await ended(this.id, error)) {
+          this.connected = undefined;
+          throw new WorkspaceGoneError(this.id, error);
+        }
+      });
+    }
+    return sandbox;
+  }
+
+  private async call<T>(work: (sandbox: Sandbox) => Promise<T>): Promise<T> {
+    const sandbox = await this.sandbox();
+    try {
+      return await work(sandbox);
+    } catch (error) {
+      if (await ended(this.id, error)) {
+        this.connected = undefined;
+        throw new WorkspaceGoneError(this.id, error);
+      }
+      throw error;
+    }
+  }
+
+  exec(command: string, timeoutMs = 15 * 60_000): Promise<CommandResult> {
+    return this.call(async sandbox => {
+      try {
+        // The command travels as one process argument, which Linux caps at 128 KB; a long one (a restore carries the
+        // whole design) goes in as a script file instead.
+        let line = `bash -s <<'__KABOO_EOF__'\n${command}\n__KABOO_EOF__`;
+        if (Buffer.byteLength(command) > 64 * 1024) {
+          const script = `/tmp/kaboo-${randomUUID()}.sh`;
+          await sandbox.files.write(script, command);
+          line = `bash ${script}; code=$?; rm -f ${script}; exit $code`;
+        }
+        const result = await sandbox.commands.run(line, { cwd: ROOT, timeoutMs, requestTimeoutMs: timeoutMs + 30_000 });
+        return { stdout: result.stdout, stderr: result.stderr, exitCode: result.exitCode };
+      } catch (error) {
+        // A non-zero exit is a result, not an error.
+        const failed = error as { stdout?: string; stderr?: string; exitCode?: number };
+        if (typeof failed?.exitCode === 'number') return { stdout: failed.stdout ?? '', stderr: failed.stderr ?? '', exitCode: failed.exitCode };
+        if (await ended(sandbox.sandboxId, error)) throw error;
+        return { stdout: '', stderr: String((error as Error)?.message ?? error), exitCode: 124 };
+      }
+    });
+  }
+
+  async background(command: string): Promise<void> {
+    await this.call(sandbox => sandbox.commands.run(`bash -lc ${shellQuote(command)}`, { cwd: ROOT, background: true }));
+  }
+
+  async write(files: WorkspaceFile[]): Promise<void> {
+    if (!files.length) return;
+    for (const file of files) {
+      const target = path.posix.resolve(ROOT, file.path);
+      if (!target.startsWith(`${ROOT}/`)) throw new Error(`outside ${file.path}`);
+    }
+    await this.call(sandbox =>
+      sandbox.files.write(
+        files.map(file => ({
+          path: path.posix.resolve(ROOT, file.path),
+          data: file.bytes.buffer.slice(file.bytes.byteOffset, file.bytes.byteOffset + file.bytes.byteLength) as ArrayBuffer,
+        })),
+      ),
+    );
+  }
+
+  async read(paths: string[]): Promise<Map<string, Buffer>> {
+    const result = await this.exec(`node -e ${shellQuote(READ_SCRIPT)} ${shellQuote(JSON.stringify(paths))}`, 120_000);
+    return parseReadOutput(result.stdout);
+  }
+
+  async extract(archive: { url: string | null; localPath: string | null; bytes: () => Promise<Buffer> }): Promise<void> {
+    if (archive.url && !archive.localPath) {
+      const fetched = await this.exec(`curl -sSf -o /tmp/studio-archive.tgz ${shellQuote(archive.url)}`, 300_000);
+      if (fetched.exitCode !== 0) throw new Error(`Downloading the archive failed: ${fetched.stderr.slice(0, 500)}`);
+    } else {
+      const bytes = archive.localPath ? await readFile(archive.localPath) : await archive.bytes();
+      await this.call(sandbox => sandbox.files.write('/tmp/studio-archive.tgz', bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer));
+    }
+    const result = await this.exec('tar -xzf /tmp/studio-archive.tgz -C . && rm -f /tmp/studio-archive.tgz', 300_000);
+    if (result.exitCode !== 0) throw new Error(`Extracting the archive failed: ${result.stderr.slice(0, 500)}`);
+  }
+
+  async upload(file: string, target: { url: string | null; localPath: string | null }): Promise<void> {
+    if (target.localPath) {
+      const bytes = await this.call(sandbox => sandbox.files.read(path.posix.resolve(ROOT, file), { format: 'bytes' }));
+      await mkdir(path.dirname(target.localPath), { recursive: true });
+      await writeFile(target.localPath, bytes);
+      return;
+    }
+    const result = await this.exec(`curl -sSf -X PUT --upload-file ${shellQuote(file)} ${shellQuote(target.url ?? '')}`, 600_000);
+    if (result.exitCode !== 0) throw new Error(`Uploading ${file} failed: ${result.stderr.slice(0, 500)}`);
+  }
+
+  /** Running or paused: a paused sandbox resumes on its next call, so it still counts. */
+  async alive(): Promise<boolean> {
+    try {
+      const info = await Sandbox.getInfo(this.id);
+      return info.state === 'running' || info.state === 'paused';
+    } catch {
+      return false;
+    }
+  }
+
+  async stop(): Promise<void> {
+    this.connected = undefined;
+    await Sandbox.kill(this.id).catch(() => undefined);
+  }
+}
+
+export class E2BProvider extends WorkspaceProvider {
+  readonly name = 'e2b';
+
+  async start(label: string): Promise<Workspace> {
+    const sandbox = await Sandbox.create(config.e2bTemplate, {
+      timeoutMs: config.e2bIdleMs,
+      lifecycle: { onTimeout: 'pause', autoResume: true },
+      metadata: { app: config.brandId, label },
+      // Storefront sandboxes have no internet: only the package registry.
+      network: config.e2bAllowOut.length ? { denyOut: ['0.0.0.0/0'], allowOut: config.e2bAllowOut } : undefined,
+    });
+    await sandbox.commands.run(`mkdir -p ${ROOT}`);
+    return new E2BWorkspace(sandbox.sandboxId, sandbox);
+  }
+
+  attach(id: string): Workspace {
+    return new E2BWorkspace(id);
+  }
+}

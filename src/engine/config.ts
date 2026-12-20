@@ -2,6 +2,13 @@ import path from 'node:path';
 
 const packageRoot = path.resolve(__dirname, '../..');
 const cwd = process.cwd();
+const hostOf = (url: string) => {
+  try {
+    return url ? new URL(url).hostname : '';
+  } catch {
+    return '';
+  }
+};
 const list = (value: string) =>
   value
     .split(',')
@@ -36,6 +43,12 @@ export const config = {
   region: process.env.AWS_REGION ?? 'us-east-1',
   workspaces: process.env.STUDIO_WORKSPACES ?? 'docker',
   sandboxImage: process.env.STUDIO_SANDBOX_IMAGE ?? 'kaboo-studio/sandbox:local',
+  /** E2B (STUDIO_WORKSPACES=e2b): the template sandboxes start from, built by `kaboo-studio-e2b-template`. */
+  e2bTemplate: process.env.STUDIO_E2B_TEMPLATE ?? 'kaboo-studio-sandbox',
+  /** An E2B sandbox left alone this long is paused with its memory; the next call resumes it. */
+  e2bIdleMs: Number(process.env.STUDIO_E2B_IDLE_MS ?? 5 * 60_000),
+  /** Hosts an E2B sandbox may reach (comma-separated); everything else is blocked. Defaults to the registry's host. */
+  e2bAllowOut: (process.env.STUDIO_E2B_ALLOW_OUT ?? hostOf(process.env.STUDIO_NPM_REGISTRY ?? '')).split(',').map(host => host.trim()).filter(Boolean),
   codeInterpreter: process.env.STUDIO_CODE_INTERPRETER ?? 'aws.codeinterpreter.v1',
   browsers: process.env.STUDIO_BROWSERS ?? 'local',
   browser: process.env.STUDIO_BROWSER ?? 'aws.browser.v1',
@@ -45,7 +58,8 @@ export const config = {
   codeArtifactRegion: process.env.STUDIO_CODEARTIFACT_REGION ?? process.env.AWS_REGION ?? 'us-east-1',
   toolchainScripts: process.env.STUDIO_TOOLCHAIN_SCRIPTS ?? path.join(packageRoot, 'toolchain'),
   templateDir: process.env.STUDIO_TEMPLATE_DIR ?? path.join(cwd, 'template'),
-  sessionIdleMs: Number(process.env.STUDIO_SESSION_IDLE_MS ?? 15 * 60_000),
+  // E2B pauses idle sandboxes itself, so a session there ends only after a day unused; elsewhere idle means stopped.
+  sessionIdleMs: Number(process.env.STUDIO_SESSION_IDLE_MS ?? (process.env.STUDIO_WORKSPACES === 'e2b' ? 24 * 3600_000 : 15 * 60_000)),
   runIdleMs: Number(process.env.STUDIO_RUN_IDLE_MS ?? 10 * 60_000),
   sessionsPerStore: Number(process.env.STUDIO_SESSIONS_PER_STORE ?? 3),
   role: (process.env.STUDIO_ROLE ?? 'all') as 'api' | 'worker' | 'all',

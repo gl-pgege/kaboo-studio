@@ -35,6 +35,7 @@ import { TerminalService } from './engine/terminal/terminal.service';
 import { VersionStore } from './engine/versions/version-store.service';
 import { CodeInterpreterProvider } from './engine/workspaces/code-interpreter.provider';
 import { DockerProvider } from './engine/workspaces/docker.provider';
+import { E2BProvider } from './engine/workspaces/e2b.provider';
 import { ToolchainService } from './engine/workspaces/toolchain.service';
 import { WorkspaceProvider } from './engine/workspaces/workspace';
 import { WorkspaceService } from './engine/workspaces/workspace.service';
@@ -96,7 +97,10 @@ export class StudioModule {
         { provide: EdgeCache, useFactory: () => (config.distributionId ? new CloudFrontCache(config.distributionId) : new NoEdgeCache()) },
         {
           provide: WorkspaceProvider,
-          useFactory: (limiter: SandboxRateLimiter) => new RateLimitedProvider(config.workspaces === 'agentcore' ? new CodeInterpreterProvider() : new DockerProvider(), limiter),
+          useFactory: (limiter: SandboxRateLimiter) => new RateLimitedProvider(
+              config.workspaces === 'agentcore' ? new CodeInterpreterProvider() : config.workspaces === 'e2b' ? new E2BProvider() : new DockerProvider(),
+              limiter,
+            ),
           inject: [SandboxRateLimiter],
         },
       ],

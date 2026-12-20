@@ -29,7 +29,8 @@
     "./preview-src/*": "./preview/*"
   },
   "bin": {
-    "kaboo-studio-migrate": "./bin/migrate.mjs"
+    "kaboo-studio-migrate": "./bin/migrate.mjs",
+    "kaboo-studio-e2b-template": "./bin/e2b-template.mjs"
   },
   "files": [
     "dist",
@@ -81,6 +82,7 @@
     "@smithy/signature-v4": "5.7.4",
     "bullmq": "5.81.5",
     "diff": "9.0.0",
+    "e2b": "2.46.1",
     "fflate": "0.8.3",
     "graphql": "16.14.2",
     "ioredis": "5.11.1",
