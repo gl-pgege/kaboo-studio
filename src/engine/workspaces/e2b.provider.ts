@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { Logger } from '@nestjs/common';
 import { NotFoundError, Sandbox, SandboxNotFoundError } from 'e2b';
 import { config } from '../config';
 import { type CommandResult, parseReadOutput, READ_SCRIPT, shellQuote, type Workspace, type WorkspaceFile, WorkspaceGoneError, WorkspaceProvider } from './workspace';
@@ -162,17 +163,35 @@ class E2BWorkspace implements Workspace {
 
 export class E2BProvider extends WorkspaceProvider {
   readonly name = 'e2b';
+  private readonly logger = new Logger('E2BProvider');
 
   async start(label: string): Promise<Workspace> {
-    const sandbox = await Sandbox.create(config.e2bTemplate, {
-      timeoutMs: config.e2bIdleMs,
-      lifecycle: { onTimeout: 'pause', autoResume: true },
-      metadata: { app: config.brandId, label },
-      // Storefront sandboxes have no internet: only the package registry.
-      network: config.e2bAllowOut.length ? { denyOut: ['0.0.0.0/0'], allowOut: config.e2bAllowOut } : undefined,
-    });
+    const sandbox = await this.create(label);
     await sandbox.commands.run(`mkdir -p ${ROOT}`);
     return new E2BWorkspace(sandbox.sandboxId, sandbox);
+  }
+
+  /**
+   * A full machine (every running sandbox's memory taken) answers 503 "not enough capacity": idle sandboxes pause
+   * within STUDIO_E2B_IDLE_MS and free theirs, so wait and try again rather than fail the person's command.
+   */
+  private async create(label: string): Promise<Sandbox> {
+    const deadline = Date.now() + config.e2bCapacityWaitMs;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await Sandbox.create(config.e2bTemplate, {
+          timeoutMs: config.e2bIdleMs,
+          lifecycle: { onTimeout: 'pause', autoResume: true },
+          metadata: { app: config.brandId, label },
+          // Storefront sandboxes have no internet: only the package registry (and the studio, for `studio`).
+          network: config.e2bAllowOut.length ? { denyOut: ['0.0.0.0/0'], allowOut: config.e2bAllowOut } : undefined,
+        });
+      } catch (error) {
+        if (!/capacity/i.test(String((error as Error)?.message ?? error)) || Date.now() > deadline) throw error;
+        this.logger.warn(`E2B is full; waiting for room to start ${label} (attempt ${attempt + 1})`);
+        await new Promise(resolve => setTimeout(resolve, Math.min(15_000, 2_000 * 2 ** attempt)));
+      }
+    }
   }
 
   attach(id: string): Workspace {

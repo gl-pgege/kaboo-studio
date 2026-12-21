@@ -10,7 +10,7 @@ import type { Workspace, WorkspaceFile } from './workspace';
 
 export class ToolchainError extends Error {}
 
-const SESSION_SCRIPTS = ['sync.mjs', 'vendor.mjs', 'lint-daemon.mjs', 'edit.mjs'];
+const SESSION_SCRIPTS = ['sync.mjs', 'vendor.mjs', 'lint-daemon.mjs', 'edit.mjs', 'studio-client.mjs'];
 const TOKEN_SECONDS = 12 * 3600;
 const LONGEST_SESSION_MS = 8 * 3600_000;
 
@@ -22,12 +22,18 @@ export class ToolchainService {
 
   constructor(private readonly storage: Storage) {}
 
-  async files(): Promise<WorkspaceFile[]> {
+  /** The toolchain's own scripts, as this engine version ships them. */
+  async scripts(): Promise<WorkspaceFile[]> {
     this.cachedScripts ??= await Promise.all(SESSION_SCRIPTS.map(async name => ({ path: `.studio/toolchain/${name}`, bytes: await readFile(path.join(config.toolchainScripts, name)) })));
+    return this.cachedScripts;
+  }
+
+  async files(): Promise<WorkspaceFile[]> {
+    const scripts = await this.scripts();
     const token = await this.registryToken();
     const auth = token ? [`${config.npmRegistry.replace(/^https?:/, '')}:_authToken=${token}`] : [];
     const npmrc = [`registry=${config.npmRegistry}`, ...config.registryScopes.map(scope => `${scope}:registry=${config.npmRegistry}`), ...auth, 'replace-registry-host=always', 'audit=false', 'fund=false', ''].join('\n');
-    return [...this.cachedScripts, { path: '.npmrc', bytes: Buffer.from(npmrc) }];
+    return [...scripts, { path: '.npmrc', bytes: Buffer.from(npmrc) }];
   }
 
   private async registryToken(): Promise<string | null> {

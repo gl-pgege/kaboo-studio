@@ -362,8 +362,14 @@ async function promote(expected) {
 
 function commandPreamble() {
   const edit = path.join(root, '.studio', 'toolchain', 'edit.mjs').replace(/'/g, `'\\''`);
+  const bin = path.join(root, '.studio', 'toolchain', 'bin').replace(/'/g, `'\\''`);
+  const client = path.join(root, '.studio', 'toolchain', 'studio-client.mjs').replace(/'/g, `'\\''`);
   return [
     `edit() { node '${edit}' "$@"; }`,
+    // `studio` as a real program (so pipes, scripts and subshells find it), when the engine gave this command a token.
+    ...(process.env.KABOO_STUDIO_TOKEN
+      ? [`[ -x '${bin}/studio' ] || { mkdir -p '${bin}' && printf '#!/bin/sh\\nexec node %s "$@"\\n' "'${client}'" > '${bin}/studio' && chmod +x '${bin}/studio'; }`, `export PATH='${bin}':"$PATH"`]
+      : []),
     `: "\${STUDIO_HINT_python3:=${NO_PYTHON}}"`,
     ': "${STUDIO_HINT_python:=$STUDIO_HINT_python3}"',
     'for __hint in ${!STUDIO_HINT_@}; do',

@@ -30,6 +30,8 @@ import { SessionAdmission } from './engine/scaling/admission';
 import { RateLimitedProvider, SandboxRateLimiter } from './engine/scaling/rate-limiter';
 import { DeployStorage, LocalStorage, S3Storage, Storage } from './engine/storage/storage';
 import { TemplateService } from './engine/templates/template.service';
+import { SandboxCalls } from './engine/terminal/sandbox-calls';
+import { SandboxController } from './engine/terminal/sandbox.controller';
 import { StudioCommands } from './engine/terminal/studio-commands';
 import { TerminalService } from './engine/terminal/terminal.service';
 import { VersionStore } from './engine/versions/version-store.service';
@@ -50,6 +52,7 @@ export interface StudioModuleOptions {
 
 const SERVICES = [
   PrismaService,
+  SandboxCalls,
   BrowserSessions,
   PageInspector,
   PreviewViews,
@@ -86,7 +89,7 @@ export class StudioModule {
     return {
       module: StudioModule,
       imports: [LiveEventsModule.forRoot({ service: options.service ?? 'studio', redis: config.redis })],
-      controllers: [GraphController, PreviewController, CheckController, DeploymentFilesController],
+      controllers: [GraphController, PreviewController, CheckController, DeploymentFilesController, SandboxController],
       providers: [
         ...options.host,
         ...SERVICES,

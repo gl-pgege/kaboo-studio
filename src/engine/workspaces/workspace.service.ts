@@ -245,7 +245,11 @@ export class WorkspaceService implements OnModuleInit, OnModuleDestroy {
         const existing = await this.prisma.session.findFirst({ where: { draftId: draft.id, status: 'ready', provider: this.provider.name }, orderBy: { startedAt: 'desc' } });
         if (existing) {
           const workspace = this.provider.attach(existing.externalId);
-          if (await workspace.alive()) return { id: existing.id, draftId: draft.id, store: design.store, workspace };
+          if (await workspace.alive()) {
+            // A sandbox can outlive an engine release (E2B keeps them paused for a day): give it this release's scripts.
+            await workspace.write(await this.toolchain.scripts());
+            return { id: existing.id, draftId: draft.id, store: design.store, workspace };
+          }
           await this.markStopped(existing.id);
         }
         return this.start(design, draft);

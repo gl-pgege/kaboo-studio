@@ -81,9 +81,10 @@ export class VersionChecks implements OnModuleInit {
     });
   }
 
-  async runForDraft(caller: TerminalCaller): Promise<string> {
+  async runForDraft(caller: TerminalCaller): Promise<{ text: string; passed: boolean }> {
     const { design, draft } = await this.designs.get(caller.designId, caller.store);
-    return formatCheck(await this.check(design, draft, draft.tree, { retryFailed: true }));
+    const result = await this.check(design, draft, draft.tree, { retryFailed: true });
+    return { text: formatCheck(result), passed: result.status === 'passed' };
   }
 
   schedule(design: Design, _draft: Draft, tree: string): void {

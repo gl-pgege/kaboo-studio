@@ -10,6 +10,8 @@ import { PreviewService } from '../preview/preview.service';
 import { treeId, type TreeFiles } from '../versions/tree';
 import { VersionStore } from '../versions/version-store.service';
 import { type OpenSession, WorkspaceService } from '../workspaces/workspace.service';
+import { config } from '../config';
+import { SandboxCalls } from '../terminal/sandbox-calls';
 import { bytesOf, parseSyncOutput, RESULT_FILE, RESULT_MARKER, SandboxError, type SyncResult } from './sync-result';
 import { WritersService } from './writers.service';
 
@@ -33,6 +35,8 @@ export interface ChangeOutcome {
   design: Design;
   draft: Draft;
   session: OpenSession;
+  /** Screenshots `studio` commands inside a shell command took, for its answer. */
+  images: Buffer[];
 }
 
 export interface DraftProblems {
@@ -52,6 +56,8 @@ function problemsAfter(draft: Draft, tree: string, sync: SyncResult): DraftProbl
 
 interface StepPayload {
   promote: string;
+  /** Make the scanned tree the workspace's known tree at once (a checkpoint inside a running command). */
+  promoteNow?: boolean;
   run?: string;
   timeoutMs?: number;
   write?: Record<string, { text?: string; base64?: string }>;
@@ -85,6 +91,7 @@ export class DraftService {
     private readonly preview: PreviewService,
     private readonly views: PreviewViews,
     private readonly events: EventSink,
+    private readonly calls: SandboxCalls,
   ) {}
 
   async change(designId: string, store: string, actor: Actor, step: ChangeStep, options: ChangeOptions): Promise<ChangeOutcome> {
@@ -97,11 +104,36 @@ export class DraftService {
     }
   }
 
-  private async apply(designId: string, store: string, actor: Actor, step: ChangeStep, diagnose: boolean, quiet = false): Promise<ChangeOutcome> {
-    const { design, draft } = await this.designs.get(designId, store);
+  /**
+   * Save what a running shell command has changed so far, so a `studio` command it runs (studio check, studio open)
+   * sees the code as it is now. Called inside the shell command's change lock, which the caller holds.
+   */
+  async checkpoint(designId: string, store: string, actor: Actor): Promise<void> {
+    const { draft } = await this.designs.get(designId, store);
+    await this.writers.exclusive(draft.id, () => this.apply(designId, store, actor, { kind: 'files', write: new Map(), delete: [] }, false, true, true));
+  }
+
+  private async apply(designId: string, store: string, actor: Actor, step: ChangeStep, diagnose: boolean, quiet = false, checkpoint = false): Promise<ChangeOutcome> {
+    const found = await this.designs.get(designId, store);
+    const design = found.design;
+    let draft = found.draft;
     const session = await this.workspaces.forDraft(design, draft);
-    const payload = { ...(await this.payload(store, draft, step)), diagnose };
-    let sync = await this.run(session, payload);
+    const payload = { ...(await this.payload(store, draft, step)), diagnose, ...(checkpoint ? { promoteNow: true } : {}) };
+    // A shell command can run `studio …` itself: it gets a token for that, valid until it ends.
+    const lockToken = step.kind === 'command' && config.sandboxStudioUrl ? this.writers.changeToken(draft.id) : undefined;
+    const callable = Boolean(lockToken);
+    const token = callable
+      ? await this.calls.open({ caller: { store, designId, actor }, draftId: draft.id, lockToken: lockToken! }, ((step.kind === 'command' ? step.timeoutMs : undefined) ?? 14 * 60_000) + 5 * 60_000)
+      : null;
+    let images: Buffer[] = [];
+    let sync: SyncResult;
+    try {
+      sync = await this.run(session, payload, token ? { KABOO_STUDIO_URL: config.sandboxStudioUrl, KABOO_STUDIO_TOKEN: token } : undefined);
+    } finally {
+      if (token) images = await this.calls.close(token);
+    }
+    // `studio` commands inside it may have saved the draft along the way (checkpoints, restore).
+    if (token) draft = (await this.designs.get(designId, store)).draft;
     if (sync.previousTree !== draft.tree) {
       this.logger.warn(`Session ${session.id} knew ${sync.previousTree} but the draft is ${draft.tree}; restarting it`);
       await this.workspaces.discard(draft.id);
@@ -158,6 +190,7 @@ export class DraftService {
       design,
       draft: saved,
       session,
+      images,
       sync,
       result: {
         changed: sync.changed.map(entry => entry.path),
@@ -228,9 +261,10 @@ export class DraftService {
     };
   }
 
-  private async run(session: OpenSession, payload: StepPayload): Promise<SyncResult> {
+  private async run(session: OpenSession, payload: StepPayload, env?: Record<string, string>): Promise<SyncResult> {
     const fence = `__STUDIO_${randomBytes(6).toString('hex')}__`;
     const script = [
+      ...Object.entries(env ?? {}).map(([name, value]) => `export ${name}='${value.replace(/'/g, `'\\''`)}'`),
       'mkdir -p .studio/state',
       'set -a; [ -f .studio/state/env.sh ] && . .studio/state/env.sh; set +a',
       `cat > .studio/state/step.json <<'${fence}'`,

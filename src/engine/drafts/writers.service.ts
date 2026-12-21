@@ -1,6 +1,7 @@
 import type { Actor } from '../../contract';
 import { Injectable, OnModuleDestroy } from '@nestjs/common';
 import Redis from 'ioredis';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
 import { config } from '../config';
 
@@ -40,9 +41,27 @@ export class BusyError extends Error {
   }
 }
 
+/** Locks this async context already holds, by key: work inside a held lock takes it again without waiting. */
+const held = new AsyncLocalStorage<Map<string, string>>();
+
 @Injectable()
 export class WritersService implements OnModuleDestroy {
   private readonly redis = new Redis({ ...config.redis, maxRetriesPerRequest: 2 });
+
+  /** The token of the change lock this context holds on a draft, if any. */
+  changeToken(draftId: string): string | undefined {
+    return held.getStore()?.get(`studio:change:${draftId}`);
+  }
+
+  /**
+   * Run work as the holder of a draft's change lock that another request took: a `studio` command a sandbox
+   * runs in the middle of a shell command, which the shell command's change still holds. It must still be held.
+   */
+  async within<T>(draftId: string, token: string, work: () => Promise<T>): Promise<T> {
+    const key = `studio:change:${draftId}`;
+    if ((await this.redis.get(key)) !== token) throw new BusyError('change');
+    return held.run(new Map([...(held.getStore() ?? []), [key, token]]), work);
+  }
 
   async claim(draftId: string, owner: string, ttlMs: number): Promise<void> {
     const holder = (await this.redis.eval(CLAIM, 1, `studio:writer:${draftId}`, owner, String(ttlMs))) as string;
@@ -62,6 +81,8 @@ export class WritersService implements OnModuleDestroy {
   }
 
   async lock<T>(key: string, work: () => Promise<T>, waitMs: number): Promise<T> {
+    const mine = held.getStore()?.get(key);
+    if (mine && (await this.redis.get(key)) === mine) return work();
     const token = randomUUID();
     const ttl = 120_000;
     const deadline = Date.now() + waitMs;
@@ -71,7 +92,7 @@ export class WritersService implements OnModuleDestroy {
     }
     const renew = setInterval(() => void this.redis.eval(RENEW, 1, key, token, String(ttl)).catch(() => undefined), ttl / 3);
     try {
-      return await work();
+      return await held.run(new Map([...(held.getStore() ?? []), [key, token]]), work);
     } finally {
       clearInterval(renew);
       await this.redis.eval(RELEASE, 1, key, token).catch(() => undefined);

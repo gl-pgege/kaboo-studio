@@ -48,6 +48,13 @@ export const config = {
   /** An E2B sandbox left alone this long is paused with its memory; the next call resumes it. */
   e2bIdleMs: Number(process.env.STUDIO_E2B_IDLE_MS ?? 5 * 60_000),
   /** Hosts an E2B sandbox may reach (comma-separated); everything else is blocked. Defaults to the registry's host. */
+  /**
+   * Where the `studio` program inside sandboxes reaches the engine (its /_studio/sandbox route); empty, and studio
+   * commands are taken out of shell commands instead.
+   */
+  sandboxStudioUrl: (process.env.STUDIO_SANDBOX_URL ?? '').replace(/\/+$/, ''),
+  /** How long starting a sandbox waits for room on a full E2B machine before giving up. */
+  e2bCapacityWaitMs: Number(process.env.STUDIO_E2B_CAPACITY_WAIT_MS ?? 6 * 60_000),
   e2bAllowOut: (process.env.STUDIO_E2B_ALLOW_OUT ?? hostOf(process.env.STUDIO_NPM_REGISTRY ?? '')).split(',').map(host => host.trim()).filter(Boolean),
   codeInterpreter: process.env.STUDIO_CODE_INTERPRETER ?? 'aws.codeinterpreter.v1',
   browsers: process.env.STUDIO_BROWSERS ?? 'local',

@@ -23,6 +23,8 @@ export interface CommandAnswer {
   text: string;
   result: ChangeResult | null;
   images?: Buffer[];
+  /** For the `studio` program in a sandbox: non-zero when the command failed (a failing check), so `||` and `&&` work. */
+  exitCode?: number;
 }
 
 export class UsageError extends Error {}
@@ -101,8 +103,10 @@ export class StudioCommands {
         return answer(await this.background(caller, rest));
       case 'bg-status':
         return answer(await this.backgroundStatus(caller, rest[0]));
-      case 'check':
-        return answer(await this.checks.runForDraft(caller));
+      case 'check': {
+        const checked = await this.checks.runForDraft(caller);
+        return { text: checked.text, result: null, exitCode: checked.passed ? 0 : 1 };
+      }
       case 'variation':
         return this.variation(caller, rest);
       default:
