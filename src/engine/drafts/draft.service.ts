@@ -280,7 +280,9 @@ export class DraftService {
       throw new SandboxError('The workspace stopped unexpectedly. Run the command again to start a fresh one.');
     }
     const result = await this.parse(session, output);
-    for (const [phase, ms] of Object.entries(result.timings ?? {})) metrics.stage(`toolchain-${phase.replace(/Ms$/, '')}`, ms);
+    for (const [phase, ms] of Object.entries(result.timings ?? {})) if (typeof ms === 'number') metrics.stage(`toolchain-${phase.replace(/Ms$/, '')}`, ms);
+    const restarted = (result.timings as { restarted?: string[] } | undefined)?.restarted;
+    if (restarted?.length) this.logger.warn(`Session ${session.id}: the ${restarted.join(' and ')} checker wasn't running and was restarted`);
     return result;
   }
 

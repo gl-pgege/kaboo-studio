@@ -50,8 +50,9 @@ export class ToolchainService {
 
   async startDaemons(workspace: Workspace): Promise<void> {
     await workspace.exec('npx --no-install react-router typegen > /dev/null 2>&1; true', 120_000);
-    await workspace.background('echo $$ > .studio/state/tsc.pid; NODE_OPTIONS=--max-old-space-size=1536 exec npx --no-install tsc --watch --noEmit --preserveWatchOutput --pretty false > .studio/state/tsc.log 2>&1');
-    await workspace.background('exec node --max-old-space-size=1024 .studio/toolchain/lint-daemon.mjs > .studio/state/lint-daemon.log 2>&1');
+    // The type checker and the lint daemon, as their own processes with their real pids, so the sync can tell
+    // when one has died and start it again.
+    await workspace.exec('mkdir -p .studio/state && node .studio/toolchain/sync.mjs --checkers', 60_000);
   }
 
   key(lockfile: Buffer): string {

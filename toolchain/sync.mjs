@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 import { isUtf8 } from 'node:buffer';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -271,15 +271,61 @@ function watching() {
   return existsSync(path.join(stateDir, 'tsc.log')) && alive(path.join(stateDir, 'tsc.pid'));
 }
 
+/** Start a checker as its own process (no npx in between, so the pid is the checker's), outliving this script. */
+function startDetached(args, log, pidFile) {
+  // A fresh log, written in append mode: every line lands at the end even if a stray writer moved it.
+  writeFileSync(path.join(stateDir, log), '');
+  const out = openSync(path.join(stateDir, log), 'a');
+  const child = spawn('node', args, { cwd: root, detached: true, stdio: ['ignore', out, out] });
+  closeSync(out);
+  child.unref();
+  if (pidFile) writeFileSync(path.join(stateDir, pidFile), String(child.pid));
+  return child.pid;
+}
+
+/**
+ * The type checker and the lint daemon, started when they aren't running: a checker that died (or was never
+ * started) is brought back, never silently replaced by a slow one-off run. Returns which were (re)started.
+ */
+export async function ensureCheckers() {
+  const started = [];
+  const tsc = path.join(root, 'node_modules', 'typescript', 'bin', 'tsc');
+  if (!alive(path.join(stateDir, 'tsc.pid')) && existsSync(tsc)) {
+    // A watcher whose pid we lost (older engines started it through npx) would write into the same log.
+    spawnSync('pkill', ['-f', 'tsc --watch --noEmit --preserveWatchOutput'], { stdio: 'ignore' });
+    startDetached(['--max-old-space-size=1536', tsc, '--watch', '--noEmit', '--preserveWatchOutput', '--pretty', 'false'], 'tsc.log', 'tsc.pid');
+    started.push('types');
+  }
+  const daemon = path.join(root, '.studio', 'toolchain', 'lint-daemon.mjs');
+  if (!alive(path.join(stateDir, 'lint-daemon.pid')) && existsSync(daemon) && existsSync(path.join(root, 'node_modules', 'eslint'))) {
+    spawnSync('pkill', ['-f', '.studio/toolchain/lint-daemon.mjs'], { stdio: 'ignore' });
+    await rm(path.join(stateDir, 'lint-daemon.pid'), { force: true });
+    startDetached(['--max-old-space-size=1024', daemon], 'lint-daemon.log', null);
+    // It writes its pid once ESLint is loaded and it is listening.
+    for (let waited = 0; waited < 15_000 && !alive(path.join(stateDir, 'lint-daemon.pid')); waited += 50) await sleep(50);
+    started.push('lint');
+  }
+  return started;
+}
+
 async function diagnose(touched, offset) {
-  const started = performance.now();
+  const restarted = await ensureCheckers();
+  // A restarted type checker writes a new log, and its first full pass is the answer.
+  const since = restarted.includes('types') ? 0 : offset;
   const packagesChanged = touched.includes('package-lock.json');
   const typedChange = packagesChanged || touched.some(file => TYPED.test(file));
   const generated = touched.some(file => ROUTE_SHAPE.test(file)) ? typegen() : [];
-  let types = [];
-  if (typedChange) types = (!packagesChanged && watching() ? await waitForTypes(offset, 8000) : null) ?? coldTypes();
-  timings.typesMs = Math.round(performance.now() - started);
-  return { types: [...generated, ...types], lint: await lintFiles(touched) };
+  // Types and lint don't depend on each other: both at once.
+  const typesTask = (async () => {
+    const started = performance.now();
+    let types = [];
+    if (typedChange) types = (!packagesChanged && watching() ? await waitForTypes(since, restarted.includes('types') ? 60_000 : 8000) : null) ?? coldTypes();
+    timings.typesMs = Math.round(performance.now() - started);
+    return types;
+  })();
+  const [types, lint] = await Promise.all([typesTask, lintFiles(touched)]);
+  if (restarted.length) timings.restarted = restarted;
+  return { types: [...generated, ...types], lint };
 }
 
 export function latestTypes(log, offset) {
@@ -322,9 +368,11 @@ async function check(known, { noCompile = false } = {}) {
     result.compileErrors = (await compileModules([...sources.keys()], sources, { tag: false })).errors;
     timings.compileMs = Math.round(performance.now() - compileStarted);
   }
+  const restarted = await ensureCheckers();
   const since = await readJson(SINCE, null);
-  result.types = await typesNow(since);
-  result.lint = await lintFiles(files);
+  const [types, lint] = await Promise.all([typesNow(restarted.includes('types') ? { ...since, offset: 0 } : since), lintFiles(files)]);
+  result.types = types;
+  result.lint = lint;
   await rm(SINCE, { force: true });
   return result;
 }
@@ -411,6 +459,10 @@ async function main() {
   await mkdir(stateDir, { recursive: true });
   const tscOffset = tscLogSize();
   if (step.promote) await promote(step.promote);
+  if (flag('--checkers')) {
+    process.stdout.write(JSON.stringify({ started: await ensureCheckers() }));
+    return;
+  }
   if (step.check) {
     const known = await readJson(path.join(stateDir, 'known.json'), { tree: null, files: {} });
     return answer(await check(known, { noCompile: Boolean(step.noCompile) || flag('--no-compile') }), started);
