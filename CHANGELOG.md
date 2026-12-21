@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.3.0 (2026-12-20)
+
+- E2B workspaces (`STUDIO_WORKSPACES=e2b`): design sandboxes on E2B
+  Firecracker microVMs (self-hosted or E2B's cloud). An idle sandbox is paused
+  with its memory instead of stopped, so checkers, the dev server and
+  node_modules survive and the next command resumes it in about 0.3 s; sessions
+  end after a day unused (`STUDIO_SESSION_IDLE_MS`). Outbound network is denied
+  except `STUDIO_E2B_ALLOW_OUT` (default: the package registry). Settings:
+  `E2B_API_URL`, `E2B_SANDBOX_URL`, `E2B_API_KEY`, `STUDIO_E2B_TEMPLATE`,
+  `STUDIO_E2B_IDLE_MS`. Docker and Code Interpreter are unchanged and still the
+  default.
+- `kaboo-studio-e2b-template <template dir>` builds the E2B template with the
+  sandbox tools and the storefront template's node_modules; a sandbox whose
+  lockfile matches skips the install.
+
 ## 0.2.14 (2026-12-16)
 
 - Screenshots stay within the size a model accepts. A whole-page phone shot
