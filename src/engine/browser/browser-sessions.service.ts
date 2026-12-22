@@ -30,6 +30,21 @@ export interface AgentPage {
 
 const CONSENT_KEY = `${config.brandId}:analytics-consent`;
 
+/** A clean shopper's browser on the device: what checks and fresh contexts open. */
+export function contextOptions(device: Device) {
+  const spec = DEVICES[device];
+  return {
+    viewport: { width: spec.width, height: spec.height },
+    deviceScaleFactor: spec.deviceScaleFactor,
+    isMobile: spec.mobile,
+    hasTouch: spec.mobile,
+    ...(spec.userAgent ? { userAgent: spec.userAgent } : {}),
+    locale: 'en-US',
+    colorScheme: 'light' as const,
+    serviceWorkers: 'block' as const,
+  };
+}
+
 @Injectable()
 export class BrowserSessions implements OnModuleInit {
   private readonly logger = new Logger(BrowserSessions.name);
@@ -81,17 +96,7 @@ export class BrowserSessions implements OnModuleInit {
   async withFreshContext<T>(store: string, draftId: string | null, device: Device, work: (context: BrowserContext, browser: Browser) => Promise<T>): Promise<T> {
     const session = draftId ? await this.ensure(draftId, store) : await this.ensure(null, store, 'review');
     const browser = await this.provider.connect(session.externalId, session.endpoint);
-    const spec = DEVICES[device];
-    const context = await browser.newContext({
-      viewport: { width: spec.width, height: spec.height },
-      deviceScaleFactor: spec.deviceScaleFactor,
-      isMobile: spec.mobile,
-      hasTouch: spec.mobile,
-      ...(spec.userAgent ? { userAgent: spec.userAgent } : {}),
-      locale: 'en-US',
-      colorScheme: 'light',
-      serviceWorkers: 'block',
-    });
+    const context = await browser.newContext(contextOptions(device));
     try {
       return await work(context, browser);
     } finally {

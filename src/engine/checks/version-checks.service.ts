@@ -3,7 +3,7 @@ import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { Prisma, type Design, type Draft } from '../../generated/prisma/client';
 import type { Page } from 'playwright-core';
 import { CheckPack, SiteDirectory, type TerminalCaller } from '../ports';
-import { BrowserSessions } from '../browser/browser-sessions.service';
+import { BrowserSessions, contextOptions } from '../browser/browser-sessions.service';
 import { flowSchema, runFlow } from '../browser/flows';
 import { WCAG_TAGS } from '../browser/page-audit';
 import { PageDriver } from '../browser/page-driver';
@@ -46,6 +46,20 @@ export function checkedRoutes(pages: string[]): string[] {
     .map(file => `/${file.replace(/index\.html$/, '')}`)
     .sort((a, b) => a.split('/').length - b.split('/').length || a.localeCompare(b));
   return routes.length ? routes.slice(0, MAX_ROUTES) : ['/'];
+}
+
+/** How many routes a check looks at at once, each in its own browser context. */
+const ROUTES_AT_ONCE = 4;
+
+/** Runs work over items, at most `size` at a time, keeping the items' order in the results. */
+async function inBatches<T, R>(items: T[], size: number, work: (item: T, index: number) => Promise<R>): Promise<R[]> {
+  const results: R[] = new Array(items.length);
+  let next = 0;
+  const lane = async () => {
+    for (let index = next++; index < items.length; index = next++) results[index] = await work(items[index], index);
+  };
+  await Promise.all(Array.from({ length: Math.min(size, items.length) }, lane));
+  return results;
 }
 
 @Injectable()
@@ -150,7 +164,7 @@ export class VersionChecks implements OnModuleInit {
         'cd .studio/cache/check',
         `${deps} || { tail -c 3000 ../install.log; echo "@@EXIT@@1"; exit 0; }`,
         'set -a; [ -f ../../state/env.sh ] && . ../../state/env.sh; set +a',
-        `STUDIO_BASE='${base}' STUDIO_PRERENDER=sample NODE_ENV=production npx --no-install react-router build > ../build.log 2>&1; code=$?`,
+        `STUDIO_BASE='${base}' STUDIO_PRERENDER=sample NODE_ENV=production ./node_modules/.bin/react-router build > ../build.log 2>&1; code=$?`,
         'tail -c 5000 ../build.log',
         'echo "@@EXIT@@$code"',
         `if [ "$code" = 0 ] && [ -d "build/client${base}" ]; then cp -R "build/client${base}." build/client/ && rm -rf build/client/_studio; fi`,
@@ -163,48 +177,62 @@ export class VersionChecks implements OnModuleInit {
     if (exit !== '0' || !built.stdout.includes('@@PACKED@@')) {
       return this.finish(tree, { ok: false, ms: Date.now() - started, pages: 0, output: output.slice(-4000) || built.stderr.slice(-2000) }, [], [], [], []);
     }
+    metrics.stage('check-build', Date.now() - started);
+    const uploading = Date.now();
     const archiveKey = `stores/${design.store}/checks/${tree}/client.tgz`;
     await session.workspace.upload('.studio/cache/check.tgz', { url: await this.storage.signedPutUrl(archiveKey, 900), localPath: this.storage.localPath(archiveKey) });
     const archive = await this.storage.get(archiveKey);
     const pages = archive ? (await unpackToStorage(this.storage, archive, `stores/${design.store}/checks/${tree}/client`)).filter(file => file.endsWith('index.html')) : [];
+    metrics.stage('check-upload', Date.now() - uploading);
     const build = { ok: true, ms: Date.now() - started, pages: pages.length, output: null };
     const routes = checkedRoutes(pages);
     const hints = (await this.sites.previewConfig(design.store, design.id)).hints as { api?: { path?: string } } | undefined;
     const hostApi = hints?.api?.path ?? null;
     const flowFiles = [...files.keys()].filter(file => /^tests\/flows\/[a-z0-9-]+\.json$/.test(file));
     const origin = config.previewOrigin;
-    const results = await this.browsers.withFreshContext(design.store, draft.id, 'phone', async context => {
-      await context.setExtraHTTPHeaders({ [`x-${config.brandId}-preview`]: token });
-      const page = await context.newPage();
-      const errors: string[] = [];
-      page.on('pageerror', error => errors.push(error.message));
-      page.on('console', message => {
-        if (message.type() !== 'error' || /favicon/.test(message.text())) return;
-        if (hostApi && new URL(message.location().url || origin, origin).pathname.includes(hostApi)) return;
-        errors.push(message.text().slice(0, 300));
-      });
-      const routeResults: CheckResult['routes'] = [];
-      const accessibility: CheckResult['accessibility'] = [];
-      const contract: CheckResult['contract'] = [];
-      for (const route of routes) {
-        errors.length = 0;
-        const problems: string[] = [];
-        const url = `${origin}${base.slice(0, -1)}${route}`;
-        const response = await page.goto(url, { waitUntil: 'load', timeout: 30_000 }).catch(error => {
-          problems.push(`didn't load: ${String(error).split('\n')[0]}`);
-          return null;
-        });
-        await settleNetwork(page);
-        if (response && response.status() >= 400) problems.push(`answered ${response.status()}`);
-        if ((await page.locator('[data-not-found]').count()) > 0) problems.push('shows the not-found page');
-        problems.push(...errors.map(error => `error: ${error}`));
-        routeResults.push({ path: route, ok: problems.length === 0, problems });
-        const axe = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze().catch(() => null);
-        for (const violation of axe?.violations ?? []) {
-          if (violation.impact === 'serious' || violation.impact === 'critical') accessibility.push({ path: route, rule: violation.id, impact: violation.impact, help: violation.help, count: violation.nodes.length });
+    const browsing = Date.now();
+    const results = await this.browsers.withFreshContext(design.store, draft.id, 'phone', async (first, browser) => {
+      // Each route in a clean shopper's browser of its own (nothing one route's checks did, like a cart or a
+      // consent choice, leaks into the next), up to ROUTES_AT_ONCE at a time.
+      const checkRoute = async (route: string, index: number) => {
+        const context = index === 0 ? first : await browser.newContext(contextOptions('phone'));
+        try {
+          await context.setExtraHTTPHeaders({ [`x-${config.brandId}-preview`]: token });
+          const page = await context.newPage();
+          const errors: string[] = [];
+          page.on('pageerror', error => errors.push(error.message));
+          page.on('console', message => {
+            if (message.type() !== 'error' || /favicon/.test(message.text())) return;
+            if (hostApi && new URL(message.location().url || origin, origin).pathname.includes(hostApi)) return;
+            errors.push(message.text().slice(0, 300));
+          });
+          const problems: string[] = [];
+          const url = `${origin}${base.slice(0, -1)}${route}`;
+          const response = await page.goto(url, { waitUntil: 'load', timeout: 30_000 }).catch(error => {
+            problems.push(`didn't load: ${String(error).split('\n')[0]}`);
+            return null;
+          });
+          await settleNetwork(page);
+          if (response && response.status() >= 400) problems.push(`answered ${response.status()}`);
+          if ((await page.locator('[data-not-found]').count()) > 0) problems.push('shows the not-found page');
+          problems.push(...errors.map(error => `error: ${error}`));
+          const accessibility: CheckResult['accessibility'] = [];
+          const axe = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze().catch(() => null);
+          for (const violation of axe?.violations ?? []) {
+            if (violation.impact === 'serious' || violation.impact === 'critical') accessibility.push({ path: route, rule: violation.id, impact: violation.impact, help: violation.help, count: violation.nodes.length });
+          }
+          const contract = (await this.checkPack.run(page, url)).map(outcome => (routes.length > 1 ? { ...outcome, check: `${route} ${outcome.check}` } : outcome));
+          return { route: { path: route, ok: problems.length === 0, problems }, accessibility, contract };
+        } finally {
+          if (index !== 0) await context.close().catch(() => undefined);
         }
-        for (const outcome of await this.checkPack.run(page, url)) contract.push(routes.length > 1 ? { ...outcome, check: `${route} ${outcome.check}` } : outcome);
-      }
+      };
+      const checked = await inBatches(routes, ROUTES_AT_ONCE, checkRoute);
+      const routeResults = checked.map(entry => entry.route);
+      const accessibility = checked.flatMap(entry => entry.accessibility);
+      const contract = checked.flatMap(entry => entry.contract);
+      const context = first;
+      await context.setExtraHTTPHeaders({ [`x-${config.brandId}-preview`]: token });
       const flows: CheckResult['flows'] = [];
       for (const file of flowFiles) {
         const parsed = flowSchema.safeParse(JSON.parse(files.get(file)!.toString('utf8')));
@@ -221,6 +249,7 @@ export class VersionChecks implements OnModuleInit {
       }
       return { routeResults, accessibility, contract, flows };
     });
+    metrics.stage('check-browser', Date.now() - browsing);
     return this.finish(tree, build, results.routeResults, results.accessibility, results.contract, results.flows);
   }
 
