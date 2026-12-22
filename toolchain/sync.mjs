@@ -258,8 +258,17 @@ async function waitForTypes(offset, timeoutMs) {
   return null;
 }
 
+/**
+ * The type checker: TypeScript 7's native compiler when the design has it (as `typescript7`, next to the
+ * `typescript` its lint tools need), otherwise its TypeScript.
+ */
+function tscPath() {
+  return [path.join(root, 'node_modules', 'typescript7', 'bin', 'tsc'), path.join(root, 'node_modules', 'typescript', 'bin', 'tsc')].find(existsSync) ?? null;
+}
+
 function coldTypes() {
-  return typeResult(spawnSync('npx', ['--no-install', 'tsc', '--noEmit', '--pretty', 'false'], { cwd: root, encoding: 'utf8', timeout: 300_000 }));
+  const tsc = tscPath();
+  return typeResult(tsc ? spawnSync('node', [tsc, '--noEmit', '--pretty', 'false'], { cwd: root, encoding: 'utf8', timeout: 300_000 }) : spawnSync('npx', ['--no-install', 'tsc', '--noEmit', '--pretty', 'false'], { cwd: root, encoding: 'utf8', timeout: 300_000 }));
 }
 
 function typegen() {
@@ -289,8 +298,12 @@ function startDetached(args, log, pidFile) {
  */
 export async function ensureCheckers() {
   const started = [];
-  const tsc = path.join(root, 'node_modules', 'typescript', 'bin', 'tsc');
-  if (!alive(path.join(stateDir, 'tsc.pid')) && existsSync(tsc)) {
+  const tsc = tscPath();
+  // A design that moved to TypeScript 7 (or back) gets that checker: the running one is for the other.
+  const running = readFileSyncSafe(path.join(stateDir, 'tsc.bin'));
+  if (tsc && running && running !== tsc) await rm(path.join(stateDir, 'tsc.pid'), { force: true });
+  if (tsc && !alive(path.join(stateDir, 'tsc.pid'))) {
+    writeFileSync(path.join(stateDir, 'tsc.bin'), tsc);
     // A watcher whose pid we lost (older engines started it through npx) would write into the same log.
     spawnSync('pkill', ['-f', 'tsc --watch --noEmit --preserveWatchOutput'], { stdio: 'ignore' });
     startDetached(['--max-old-space-size=1536', tsc, '--watch', '--noEmit', '--preserveWatchOutput', '--pretty', 'false'], 'tsc.log', 'tsc.pid');

@@ -51,3 +51,13 @@ test('a checker that died is brought back', async () => {
   assert.deepEqual((await checkers()).started, ['lint']);
   assert.ok(alive(await pidOf('lint-daemon.pid')));
 });
+
+test('a design with TypeScript 7 (as typescript7) gets its native checker, replacing the old one', async () => {
+  await mkdir(path.join(dir, 'node_modules/typescript7/bin'), { recursive: true });
+  await writeFile(path.join(dir, 'node_modules/typescript7/bin/tsc'), "console.log('Starting compilation in watch mode...');\nconsole.log('Found 0 errors. Watching for file changes.');\nsetInterval(() => {}, 1000);\n");
+  const before = await pidOf('tsc.pid');
+  assert.deepEqual((await checkers()).started, ['types']);
+  assert.match(await readFile(path.join(dir, '.studio/state/tsc.bin'), 'utf8'), /typescript7\/bin\/tsc$/);
+  assert.notEqual(await pidOf('tsc.pid'), before);
+  assert.deepEqual((await checkers()).started, []);
+});
