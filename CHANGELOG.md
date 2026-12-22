@@ -1,6 +1,31 @@
 # Changelog
 
-## 0.3.0 (2026-12-20)
+## 0.4.0 (2026-12-22)
+
+Includes 0.3.0 (E2B workspaces), which was not published on its own.
+
+- A `studio` program inside sandboxes. With `STUDIO_SANDBOX_URL` set (the engine's address as sandboxes reach
+  it), the shell runs every command as written: studio commands work after heredocs, in pipes
+  (`studio check | grep contrast`), with `||` and `&&` on their real exit codes, in loops and in scripts. Each
+  shell command gets a token valid only while it runs, for its design and caller; the engine saves what the
+  command has changed so far, then runs the studio command inside the command's change lock (now re-entrant
+  across studio tasks), and screenshots join the command's answer. Without `STUDIO_SANDBOX_URL` the splitter
+  stays. New route: `POST /_studio/sandbox/command`.
+- Edits come back in about half a second with their type and lint results (they took 3.5–4.5 s). The type
+  checker and lint daemon start as their own processes (the type checker's pid used to be npx's), are restarted
+  when they die (a dead lint daemon used to fall back to a cold ESLint run on every edit, silently), write their
+  logs in append mode, and run at the same time. A restart is logged.
+- TypeScript 7: a design with `typescript7` (`npm:typescript@7`) next to its `typescript` is type checked by the
+  native compiler.
+- `studio check` looks at up to four routes at once, each in a clean browser context (about 8 s, was 12–15 s), and
+  runs the build without npx. Stage timings: `check-build`, `check-upload`, `check-browser`.
+- E2B: a full machine pauses the studio's least recently used sandbox (unused for 30 s or more) to make room, then
+  waits up to `STUDIO_E2B_CAPACITY_WAIT_MS` (6 minutes) instead of failing; a sandbox keeps the network rules it
+  was made with and is replaced when they change; sandbox addresses are read when used, so a host can change
+  them without a restart; a sandbox reattached by a newer engine gets that engine's toolchain scripts.
+- `kaboo-studio-e2b-template` builds 4 GB sandboxes (a stale copy built 8 GB ones, halving how many fit).
+
+## 0.3.0 (2026-12-20, not published)
 
 - E2B workspaces (`STUDIO_WORKSPACES=e2b`): design sandboxes on E2B
   Firecracker microVMs (self-hosted or E2B's cloud). An idle sandbox is paused
