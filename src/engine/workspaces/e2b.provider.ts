@@ -7,6 +7,8 @@ import { config } from '../config';
 import { type CommandResult, parseReadOutput, READ_SCRIPT, shellQuote, type Workspace, type WorkspaceFile, WorkspaceGoneError, WorkspaceProvider } from './workspace';
 
 const ROOT = '/workspace/design';
+/** The hosts a new sandbox may reach, as one comparable string. */
+const allowed = () => [...config.e2bAllowOut].sort().join(',');
 /** How often a busy workspace pushes its pause deadline back (one API call). */
 const EXTEND_EVERY_MS = 30_000;
 
@@ -145,11 +147,20 @@ class E2BWorkspace implements Workspace {
     if (result.exitCode !== 0) throw new Error(`Uploading ${file} failed: ${result.stderr.slice(0, 500)}`);
   }
 
-  /** Running or paused: a paused sandbox resumes on its next call, so it still counts. */
+  /**
+   * Running or paused (a paused sandbox resumes on its next call, so it still counts), and made with today's
+   * network rules: one that can't reach what the studio now gives its commands (a new registry or studio address)
+   * is stopped, and the studio opens a fresh one, rebuilt from the draft's files.
+   */
   async alive(): Promise<boolean> {
     try {
       const info = await Sandbox.getInfo(this.id);
-      return info.state === 'running' || info.state === 'paused';
+      if (info.state !== 'running' && info.state !== 'paused') return false;
+      if ((info.metadata?.allowOut ?? allowed()) !== allowed()) {
+        await Sandbox.kill(this.id).catch(() => undefined);
+        return false;
+      }
+      return true;
     } catch {
       return false;
     }
@@ -182,15 +193,39 @@ export class E2BProvider extends WorkspaceProvider {
         return await Sandbox.create(config.e2bTemplate, {
           timeoutMs: config.e2bIdleMs,
           lifecycle: { onTimeout: 'pause', autoResume: true },
-          metadata: { app: config.brandId, label },
+          // The network rules it was made with: a sandbox whose rules are out of date is replaced (see alive).
+          metadata: { app: config.brandId, label, allowOut: allowed() },
           // Storefront sandboxes have no internet: only the package registry (and the studio, for `studio`).
           network: config.e2bAllowOut.length ? { denyOut: ['0.0.0.0/0'], allowOut: config.e2bAllowOut } : undefined,
         });
       } catch (error) {
         if (!/capacity/i.test(String((error as Error)?.message ?? error)) || Date.now() > deadline) throw error;
+        if (await this.makeRoom()) continue;
         this.logger.warn(`E2B is full; waiting for room to start ${label} (attempt ${attempt + 1})`);
         await new Promise(resolve => setTimeout(resolve, Math.min(15_000, 2_000 * 2 ** attempt)));
       }
+    }
+  }
+
+  /**
+   * Pause this studio's least recently used running sandbox, if it has gone unused for at least 30 s: it keeps
+   * its memory and files and resumes in about 0.3 s on its next command, and its memory goes to the new one. A
+   * running sandbox's pause deadline moves on every use, so the earliest deadline is the one used longest ago.
+   */
+  private async makeRoom(): Promise<boolean> {
+    try {
+      const listing = Sandbox.list({ query: { state: ['running'], metadata: { app: config.brandId } }, limit: 100 });
+      const running = [];
+      while (listing.hasNext) running.push(...(await listing.nextItems()));
+      const unusedSince = (info: { endAt: Date }) => new Date(info.endAt).getTime() - config.e2bIdleMs;
+      const idlest = running.filter(info => Date.now() - unusedSince(info) >= 30_000).sort((a, b) => new Date(a.endAt).getTime() - new Date(b.endAt).getTime())[0];
+      if (!idlest) return false;
+      await Sandbox.pause(idlest.sandboxId);
+      this.logger.log(`E2B was full: paused ${idlest.metadata?.label ?? idlest.sandboxId} (unused for ${Math.round((Date.now() - unusedSince(idlest)) / 1000)} s) to make room`);
+      return true;
+    } catch (error) {
+      this.logger.warn(`Making room on E2B failed: ${String(error)}`);
+      return false;
     }
   }
 

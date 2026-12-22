@@ -52,10 +52,15 @@ export const config = {
    * Where the `studio` program inside sandboxes reaches the engine (its /_studio/sandbox route); empty, and studio
    * commands are taken out of shell commands instead.
    */
-  sandboxStudioUrl: (process.env.STUDIO_SANDBOX_URL ?? '').replace(/\/+$/, ''),
+  // Read when used: a host can move these (a laptop's tunnel gets a new address) without a restart.
+  get sandboxStudioUrl() {
+    return (process.env.STUDIO_SANDBOX_URL ?? '').replace(/\/+$/, '');
+  },
   /** How long starting a sandbox waits for room on a full E2B machine before giving up. */
   e2bCapacityWaitMs: Number(process.env.STUDIO_E2B_CAPACITY_WAIT_MS ?? 6 * 60_000),
-  e2bAllowOut: (process.env.STUDIO_E2B_ALLOW_OUT ?? hostOf(process.env.STUDIO_NPM_REGISTRY ?? '')).split(',').map(host => host.trim()).filter(Boolean),
+  get e2bAllowOut() {
+    return (process.env.STUDIO_E2B_ALLOW_OUT ?? hostOf(process.env.STUDIO_NPM_REGISTRY ?? '')).split(',').map(host => host.trim()).filter(Boolean);
+  },
   codeInterpreter: process.env.STUDIO_CODE_INTERPRETER ?? 'aws.codeinterpreter.v1',
   browsers: process.env.STUDIO_BROWSERS ?? 'local',
   browser: process.env.STUDIO_BROWSER ?? 'aws.browser.v1',
