@@ -15,6 +15,8 @@ test('sandbox calls past the burst wait their turn instead of failing', async t 
   try {
     await redis.connect();
   } catch {
+    // Without this the client keeps reconnecting and the test file never exits.
+    redis.disconnect();
     t.skip('Redis is not running');
     return;
   }

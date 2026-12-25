@@ -3,7 +3,9 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { Logger } from '@nestjs/common';
 import { NotFoundError, Sandbox, SandboxNotFoundError } from 'e2b';
+import { isIP } from 'node:net';
 import { config } from '../config';
+import { SandboxError } from '../drafts/sync-result';
 import { type CommandResult, parseReadOutput, READ_SCRIPT, shellQuote, type Workspace, type WorkspaceFile, WorkspaceGoneError, WorkspaceProvider } from './workspace';
 
 const ROOT = '/workspace/design';
@@ -172,13 +174,41 @@ class E2BWorkspace implements Workspace {
   }
 }
 
+/**
+ * E2B_SANDBOX_URL sends every sandbox's traffic to one address and names the sandbox in headers, which E2B's proxy
+ * reads only when the address is localhost or an IP (a tunnel on a laptop). Any other hostname is read as
+ * <port>-<sandbox>.<domain> and refused, so every command would fail: a deployment gives E2B_DOMAIN instead (a
+ * wildcard name and certificate per environment), and the studio refuses to start with the wrong one.
+ */
+export function checkSandboxAddress(sandboxUrl = process.env.E2B_SANDBOX_URL): void {
+  if (!sandboxUrl) return;
+  const host = new URL(sandboxUrl).hostname.replace(/^\[|\]$/g, '');
+  if (host === 'localhost' || isIP(host)) return;
+  throw new Error(`E2B_SANDBOX_URL (${sandboxUrl}) only works with localhost or an IP address; E2B's proxy refuses every request sent to ${host}. Set E2B_DOMAIN (sandboxes are reached at <port>-<sandbox>.<domain>) and leave E2B_SANDBOX_URL unset.`);
+}
+
 export class E2BProvider extends WorkspaceProvider {
   readonly name = 'e2b';
   private readonly logger = new Logger('E2BProvider');
 
+  constructor() {
+    super();
+    checkSandboxAddress();
+  }
+
+  /**
+   * A sandbox that was made but can't be reached is stopped at once (it would hold its memory until it timed out),
+   * and the caller is told plainly: an agent can't fix the sandbox service, so it shouldn't keep retrying.
+   */
   async start(label: string): Promise<Workspace> {
     const sandbox = await this.create(label);
-    await sandbox.commands.run(`mkdir -p ${ROOT}`);
+    try {
+      await sandbox.commands.run(`mkdir -p ${ROOT}`);
+    } catch (error) {
+      await Sandbox.kill(sandbox.sandboxId).catch(() => undefined);
+      this.logger.error(`E2B made sandbox ${sandbox.sandboxId} for ${label} but couldn't reach it: ${String((error as Error)?.message ?? error)}`);
+      throw new SandboxError("The design's sandbox couldn't be reached, so nothing ran. This is a problem with the studio's sandbox service, not with the design: stop and tell the person, rather than trying again.");
+    }
     return new E2BWorkspace(sandbox.sandboxId, sandbox);
   }
 
