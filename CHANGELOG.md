@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.1 (2026-12-25)
+
+- E2B: the studio refuses to start when `E2B_SANDBOX_URL` names a host other than localhost or an IP. E2B's proxy
+  reads the sandbox from headers only for those (a laptop's tunnel) and reads any other host as
+  `<port>-<sandbox>.<domain>`, so every command failed ("Invalid sandbox port"); a deployment sets `E2B_DOMAIN`.
+- E2B: a sandbox that was made but can't be reached is stopped at once (it used to hold its memory until it timed
+  out), and the command answers that the sandbox service is down and the agent should stop and tell the person
+  (503 `WORKSPACE`), instead of "The studio hit an unexpected error", which agents retried.
+
 ## 0.4.0 (2026-12-22)
 
 Includes 0.3.0 (E2B workspaces), which was not published on its own.
