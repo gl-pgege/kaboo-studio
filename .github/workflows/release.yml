@@ -3,7 +3,7 @@
 #
 # Credentials: npm Trusted Publishing (GitHub's OIDC token; no secret to store or rotate). One-time setup on
 # npmjs.com, package settings -> Trusted Publisher -> GitHub Actions: this repo, workflow release.yml, environment
-# release. If Trusted Publishing can't be used, a repo secret NPM_TOKEN works instead, with no change here.
+# release. No secret is used.
 
 name: Release
 
@@ -67,8 +67,6 @@ jobs:
       - run: npm install -g npm@^11.5.1
       # prepack builds (and, where the package says so, tests) before the tarball is made.
       - run: npm publish --provenance --access public
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
       - name: Tag and GitHub release, with this version's changelog
         env:
           GH_TOKEN: ${{ github.token }}
