@@ -1,0 +1,86 @@
+# Publishes to npm when main has a version that npm doesn't: a release is the "chore: release X.Y.Z" commit
+# (version and changelog). Any other push stops at the gate.
+#
+# Credentials: npm Trusted Publishing (GitHub's OIDC token; no secret to store or rotate). One-time setup on
+# npmjs.com, package settings -> Trusted Publisher -> GitHub Actions: this repo, workflow release.yml, environment
+# release. If Trusted Publishing can't be used, a repo secret NPM_TOKEN works instead, with no change here.
+
+name: Release
+
+on:
+  push:
+    branches: [main]
+  # Re-run a release that failed after the gate (for example, before Trusted Publishing was set up).
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      publish: ${{ steps.check.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: check
+        run: |
+          name="$(node -p "require('./package.json').name")"
+          version="$(node -p "require('./package.json').version")"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if npm view "$name@$version" version > /dev/null 2>&1; then
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            echo "$name@$version is already published, skipping" | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+            echo "$name@$version is new: publishing" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
+  ci:
+    needs: gate
+    if: needs.gate.outputs.publish == 'true'
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    needs: [gate, ci]
+    if: needs.gate.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write # the tag and the GitHub release
+      id-token: write # npm Trusted Publishing and provenance
+    steps:
+      - uses: actions/checkout@v7
+      - run: corepack enable
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: yarn
+          registry-url: https://registry.npmjs.org
+      - run: yarn install --immutable
+      # Trusted Publishing needs npm 11.5.1 or later.
+      - run: npm install -g npm@^11.5.1
+      # prepack builds (and, where the package says so, tests) before the tarball is made.
+      - run: npm publish --provenance --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      - name: Tag and GitHub release, with this version's changelog
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.gate.outputs.version }}
+        run: |
+          node -e '
+            const text = require("fs").readFileSync("CHANGELOG.md", "utf8");
+            const version = process.env.VERSION.replace(/\./g, "\\.");
+            const match = text.match(new RegExp(`^## \\[?v?${version}\\]?[^\\n]*\\n([\\s\\S]*?)(?=^## |(?![\\s\\S]))`, "m"));
+            require("fs").writeFileSync("notes.md", match ? match[1].trim() : "See CHANGELOG.md.");
+          '
+          if ! git ls-remote --exit-code --tags origin "refs/tags/v$VERSION" > /dev/null; then
+            git tag "v$VERSION" && git push origin "v$VERSION"
+          fi
+          gh release view "v$VERSION" > /dev/null 2>&1 || gh release create "v$VERSION" --title "v$VERSION" --notes-file notes.md
