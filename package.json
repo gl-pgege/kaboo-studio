@@ -29,8 +29,8 @@
     "./preview-src/*": "./preview/*"
   },
   "bin": {
-    "kaboo-studio-migrate": "./bin/migrate.mjs",
-    "kaboo-studio-e2b-template": "./bin/e2b-template.mjs"
+    "kaboo-studio-e2b-template": "./bin/e2b-template.mjs",
+    "kaboo-studio-migrate": "./bin/migrate.mjs"
   },
   "files": [
     "dist",
