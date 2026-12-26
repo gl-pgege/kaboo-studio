@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.2 (2026-12-26)
+
+- Published by GitHub Actions with npm provenance (Trusted Publishing) instead of from a laptop: each release
+  links to the commit and the run that built it. No code changes.
+
 ## 0.4.1 (2026-12-25)
 
 - E2B: the studio refuses to start when `E2B_SANDBOX_URL` names a host other than localhost or an IP. E2B's proxy
